@@ -98,3 +98,48 @@ pub fn initialize(path: &Path) -> Result<()> {
 
     Ok(())
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_database(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "localai-studio-{name}-{}.sqlite",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn initializes_and_reopens_current_schema() {
+        let path = test_database("migration");
+        let _ = std::fs::remove_file(&path);
+
+        initialize(&path).expect("first initialization should succeed");
+        initialize(&path).expect("reopening current schema should be idempotent");
+
+        let conn = Connection::open(&path).expect("database should open");
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("schema version should be readable");
+        assert_eq!(version, CURRENT_SCHEMA_VERSION);
+
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_newer_schema_versions() {
+        let path = test_database("future-schema");
+        let _ = std::fs::remove_file(&path);
+
+        let conn = Connection::open(&path).expect("database should open");
+        conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 1)
+            .expect("future schema version should be writable");
+        drop(conn);
+
+        assert!(initialize(&path).is_err());
+        let _ = std::fs::remove_file(path);
+    }
+}
