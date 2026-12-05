@@ -84,25 +84,24 @@ fn detect_cpu_instruction_sets() -> Vec<String> {
 fn parse_nvidia_output(text: &str) -> Vec<GpuInfo> {
     text.lines()
         .filter_map(|line| {
-        let mut parts = line.splitn(3, ',').map(str::trim);
-        let name = parts.next()?.trim_matches('"');
-        let mib = parts.next()?.parse::<u64>().ok()?;
-        let driver = parts
+            let mut parts = line.splitn(3, ',').map(str::trim);
+            let name = parts.next()?.trim_matches('"');
+            let mib = parts.next()?.parse::<u64>().ok()?;
+            let driver = parts
                 .next()
                 .map(|value| value.trim_matches('"').to_string());
-        if name.is_empty() {
-            return None;
-        }
-        Some(GpuInfo {
-            name: name.to_string(),
-            vendor: "NVIDIA".into(),
-            vram_bytes: mib.saturating_mul(1024 * 1024),
-            driver: driver.filter(|value| !value.is_empty()),
-        })
+            if name.is_empty() {
+                return None;
+            }
+            Some(GpuInfo {
+                name: name.to_string(),
+                vendor: "NVIDIA".into(),
+                vram_bytes: mib.saturating_mul(1024 * 1024),
+                driver: driver.filter(|value| !value.is_empty()),
+            })
         })
         .collect()
 }
-
 fn detect_nvidia() -> Vec<GpuInfo> {
     command_output(
         "nvidia-smi",
