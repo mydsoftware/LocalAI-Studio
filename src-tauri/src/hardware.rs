@@ -279,7 +279,9 @@ mod tests {
 
     #[test]
     fn parses_multiple_nvidia_gpus_and_converts_memory_to_bytes() {
-        let gpus = parse_nvidia_output("NVIDIA GeForce RTX 4090, 24564, 555.12\nNVIDIA A10, 23028, 550.54");
+        let gpus = parse_nvidia_output(
+            "NVIDIA GeForce RTX 4090, 24564, 555.12\nNVIDIA A10, 23028, 550.54",
+        );
         assert_eq!(gpus.len(), 2);
         assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4090");
         assert_eq!(gpus[0].vram_bytes, 24564 * 1024 * 1024);
