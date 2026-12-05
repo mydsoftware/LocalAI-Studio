@@ -141,7 +141,6 @@ fn file_format(name: &str) -> String {
     .into()
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyzedVariant {
     pub file_name: String,
@@ -165,13 +164,12 @@ pub struct ModelAnalysis {
 fn quantization_from_filename(name: &str) -> Option<String> {
     let upper = name.to_ascii_uppercase();
     let candidates = [
-        "IQ1_S", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_XS",
-        "IQ3_S", "IQ3_M", "IQ4_XS", "IQ4_NL", "Q2_K", "Q3_K_S",
-        "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_1", "Q4_K_S", "Q4_K_M",
-        "Q5_0", "Q5_1", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0",
-        "F16", "F32", "BF16",
+        "IQ1_S", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_XS", "IQ3_S", "IQ3_M", "IQ4_XS",
+        "IQ4_NL", "Q2_K", "Q3_K_S", "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_1", "Q4_K_S", "Q4_K_M", "Q5_0",
+        "Q5_1", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0", "F16", "F32", "BF16",
     ];
-    candidates.iter()
+    candidates
+        .iter()
         .find(|candidate| upper.contains(**candidate))
         .map(|value| (*value).to_string())
 }
@@ -205,13 +203,18 @@ pub fn analyze_model(details: &ModelDetails) -> ModelAnalysis {
     if variants.is_empty() {
         warnings.push("در فایل‌های فهرست‌شده فایل GGUF پیدا نشد.".into());
     }
-    if variants.iter().any(|variant| variant.quantization.is_none()) {
+    if variants
+        .iter()
+        .any(|variant| variant.quantization.is_none())
+    {
         warnings.push("Quantization بعضی فایل‌های GGUF از نام فایل قابل تشخیص نبود.".into());
     }
     if details.files.iter().any(|file| file.size_bytes.is_none()) {
         warnings.push("اندازه یک یا چند فایل توسط API ارائه نشده است؛ حجم کل نامشخص است.".into());
     }
-    warnings.push("Quantization فقط از نام فایل استخراج شده و از Header واقعی GGUF تأیید نشده است.".into());
+    warnings.push(
+        "Quantization فقط از نام فایل استخراج شده و از Header واقعی GGUF تأیید نشده است.".into(),
+    );
 
     ModelAnalysis {
         model_id: details.id.clone(),
@@ -417,32 +420,57 @@ mod analyzer_tests {
     #[test]
     fn analyzes_gguf_variants_and_known_file_sizes() {
         let analysis = analyze_model(&details(vec![
-            ModelFile { name: "model-Q4_K_M.gguf".into(), size_bytes: Some(100), format: "GGUF".into() },
-            ModelFile { name: "model-Q8_0.gguf".into(), size_bytes: Some(200), format: "GGUF".into() },
-            ModelFile { name: "README.md".into(), size_bytes: Some(10), format: "Other".into() },
+            ModelFile {
+                name: "model-Q4_K_M.gguf".into(),
+                size_bytes: Some(100),
+                format: "GGUF".into(),
+            },
+            ModelFile {
+                name: "model-Q8_0.gguf".into(),
+                size_bytes: Some(200),
+                format: "GGUF".into(),
+            },
+            ModelFile {
+                name: "README.md".into(),
+                size_bytes: Some(10),
+                format: "Other".into(),
+            },
         ]));
         assert_eq!(analysis.files_count, 3);
         assert_eq!(analysis.total_size_bytes, Some(310));
         assert_eq!(analysis.variants.len(), 2);
         assert_eq!(analysis.variants[0].quantization.as_deref(), Some("Q4_K_M"));
-        assert_eq!(analysis.variants[0].quantization_source.as_deref(), Some("filename"));
+        assert_eq!(
+            analysis.variants[0].quantization_source.as_deref(),
+            Some("filename")
+        );
     }
 
     #[test]
     fn unknown_file_size_makes_total_size_unknown() {
-        let analysis = analyze_model(&details(vec![
-            ModelFile { name: "model.gguf".into(), size_bytes: None, format: "GGUF".into() },
-        ]));
+        let analysis = analyze_model(&details(vec![ModelFile {
+            name: "model.gguf".into(),
+            size_bytes: None,
+            format: "GGUF".into(),
+        }]));
         assert_eq!(analysis.total_size_bytes, None);
-        assert!(analysis.warnings.iter().any(|warning| warning.contains("اندازه")));
+        assert!(analysis
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("اندازه")));
     }
 
     #[test]
     fn does_not_claim_quantization_when_filename_has_no_known_marker() {
-        let analysis = analyze_model(&details(vec![
-            ModelFile { name: "weights.gguf".into(), size_bytes: Some(20), format: "GGUF".into() },
-        ]));
+        let analysis = analyze_model(&details(vec![ModelFile {
+            name: "weights.gguf".into(),
+            size_bytes: Some(20),
+            format: "GGUF".into(),
+        }]));
         assert_eq!(analysis.variants[0].quantization, None);
-        assert!(analysis.warnings.iter().any(|warning| warning.contains("Header واقعی")));
+        assert!(analysis
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Header واقعی")));
     }
 }
