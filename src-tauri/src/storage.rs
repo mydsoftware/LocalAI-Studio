@@ -90,7 +90,7 @@ pub fn initialize(path: &Path) -> Result<()> {
            peak_ram INTEGER,
            peak_vram INTEGER,
            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-         );"
+         );",
         )?;
         tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
         tx.commit()?;
