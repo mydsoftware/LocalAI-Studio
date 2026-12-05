@@ -53,6 +53,132 @@ fn task_name(tag: Option<&str>) -> String {
     .to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelFile {
+    pub name: String,
+    pub size_bytes: Option<u64>,
+    pub format: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelDetails {
+    pub id: String,
+    pub author: Option<String>,
+    pub pipeline_tag: Option<String>,
+    pub downloads: Option<u64>,
+    pub likes: Option<u64>,
+    pub tags: Vec<String>,
+    pub files: Vec<ModelFile>,
+    pub card_data: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HfModelFile {
+    rfilename: String,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    lfs: Option<HfLfsInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HfLfsInfo {
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HfModelDetails {
+    id: String,
+    #[serde(default)]
+    author: Option<String>,
+    #[serde(default)]
+    pipeline_tag: Option<String>,
+    #[serde(default)]
+    downloads: Option<u64>,
+    #[serde(default)]
+    likes: Option<u64>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    siblings: Vec<HfModelFile>,
+    #[serde(default)]
+    card_data: Option<serde_json::Value>,
+}
+
+fn validate_model_id(model_id: &str) -> Result<(), String> {
+    let parts: Vec<&str> = model_id.split('/').collect();
+    if parts.is_empty()
+        || parts.len() > 2
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || *part == "."
+                || *part == ".."
+                || !part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        })
+    {
+        return Err("شناسه مدل Hugging Face معتبر نیست.".into());
+    }
+    Ok(())
+}
+
+fn file_format(name: &str) -> String {
+    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "gguf" => "GGUF",
+        "safetensors" => "Safetensors",
+        "onnx" => "ONNX",
+        "pt" | "pth" | "bin" => "PyTorch",
+        _ => "Other",
+    }
+    .into()
+}
+
+pub fn inspect_huggingface_model(model_id: &str) -> Result<ModelDetails, String> {
+    validate_model_id(model_id)?;
+    let mut url = reqwest::Url::parse("https://huggingface.co/api/models/")
+        .map_err(|e| format!("ساخت نشانی Hugging Face ناموفق بود: {e}"))?;
+    {
+        let mut segments = url.path_segments_mut()
+            .map_err(|_| "ساخت مسیر API ناموفق بود.".to_string())?;
+        segments.pop_if_empty();
+        for part in model_id.split('/') {
+            segments.push(part);
+        }
+    }
+    url.query_pairs_mut().append_pair("blobs", "true");
+
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("LocalAI-Studio/1.0")
+        .build()
+        .map_err(|e| format!("ساخت کلاینت Hugging Face ناموفق بود: {e}"))?;
+    let response = client.get(url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("دریافت جزئیات مدل ناموفق بود: {e}"))?;
+    let model: HfModelDetails = response.json()
+        .map_err(|e| format!("پاسخ جزئیات مدل قابل خواندن نیست: {e}"))?;
+
+    let files = model.siblings.into_iter().map(|file| {
+        let size_bytes = file.size.or_else(|| file.lfs.and_then(|lfs| lfs.size));
+        ModelFile {
+            format: file_format(&file.rfilename),
+            name: file.rfilename,
+            size_bytes,
+        }
+    }).collect();
+
+    Ok(ModelDetails {
+        id: model.id,
+        author: model.author,
+        pipeline_tag: model.pipeline_tag,
+        downloads: model.downloads,
+        likes: model.likes,
+        tags: model.tags,
+        files,
+        card_data: model.card_data,
+    })
+}
+
 pub fn search_huggingface(query: &str, limit: usize) -> Result<Vec<ModelDescriptor>, String> {
     let client = reqwest::blocking::Client::builder()
         .user_agent("LocalAI-Studio/1.0")
@@ -141,4 +267,34 @@ pub fn catalog() -> Vec<ModelDescriptor> {
             tags: vec!["gguf".into(), "coding".into()],
         },
     ]
+}
+
+#[cfg(test)]
+mod api_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_common_huggingface_model_ids() {
+        assert!(validate_model_id("Qwen/Qwen3-8B-GGUF").is_ok());
+        assert!(validate_model_id("microsoft/Phi-3.5-mini").is_ok());
+        assert!(validate_model_id("model-name").is_ok());
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_invalid_model_ids() {
+        assert!(validate_model_id("../secret").is_err());
+        assert!(validate_model_id("org/../secret").is_err());
+        assert!(validate_model_id("org//model").is_err());
+        assert!(validate_model_id("https://example.com/model").is_err());
+        assert!(validate_model_id("org/model?revision=main").is_err());
+    }
+
+    #[test]
+    fn classifies_supported_model_file_formats() {
+        assert_eq!(file_format("model.Q4_K_M.gguf"), "GGUF");
+        assert_eq!(file_format("model.safetensors"), "Safetensors");
+        assert_eq!(file_format("model.onnx"), "ONNX");
+        assert_eq!(file_format("pytorch_model.bin"), "PyTorch");
+        assert_eq!(file_format("README.md"), "Other");
+    }
 }
