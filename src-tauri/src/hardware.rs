@@ -44,7 +44,9 @@ pub struct HardwareCapabilities {
 
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
-    if !output.status.success() { return None; }
+    if !output.status.success() {
+        return None;
+    }
     Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
@@ -80,11 +82,14 @@ fn detect_cpu_instruction_sets() -> Vec<String> {
 }
 
 fn parse_nvidia_output(text: &str) -> Vec<GpuInfo> {
-    text.lines().filter_map(|line| {
+    text.lines()
+        .filter_map(|line| {
         let mut parts = line.splitn(3, ',').map(str::trim);
         let name = parts.next()?.trim_matches('"');
         let mib = parts.next()?.parse::<u64>().ok()?;
-        let driver = parts.next().map(|value| value.trim_matches('"').to_string());
+        let driver = parts
+                .next()
+                .map(|value| value.trim_matches('"').to_string());
         if name.is_empty() {
             return None;
         }
@@ -94,26 +99,40 @@ fn parse_nvidia_output(text: &str) -> Vec<GpuInfo> {
             vram_bytes: mib.saturating_mul(1024 * 1024),
             driver: driver.filter(|value| !value.is_empty()),
         })
-    }).collect()
+        })
+        .collect()
 }
 
 fn detect_nvidia() -> Vec<GpuInfo> {
-    command_output("nvidia-smi", &[
-        "--query-gpu=name,memory.total,driver_version",
-        "--format=csv,noheader,nounits",
-    ]).as_deref().map(parse_nvidia_output).unwrap_or_default()
+    command_output(
+        "nvidia-smi",
+        &[
+            "--query-gpu=name,memory.total,driver_version",
+            "--format=csv,noheader,nounits",
+        ],
+    )
+    .as_deref()
+    .map(parse_nvidia_output)
+    .unwrap_or_default()
 }
 
 fn detect_apple_gpu() -> Vec<GpuInfo> {
-    if !cfg!(target_os = "macos") { return Vec::new(); }
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
     let Some(text) = command_output("system_profiler", &["SPDisplaysDataType"]) else {
         return Vec::new();
     };
-    let name = text.lines()
+    let name = text
+        .lines()
         .find_map(|line| line.trim().strip_prefix("Chipset Model:"))
-        .map(str::trim).unwrap_or("Apple GPU");
+        .map(str::trim)
+        .unwrap_or("Apple GPU");
     vec![GpuInfo {
-        name: name.to_string(), vendor: "Apple".into(), vram_bytes: 0, driver: None,
+        name: name.to_string(),
+        vendor: "Apple".into(),
+        vram_bytes: 0,
+        driver: None,
     }]
 }
 
@@ -139,13 +158,18 @@ pub fn capabilities(profile: &HardwareProfile) -> HardwareCapabilities {
             available_backends.push(backend.to_string());
         }
     }
-    let preferred_backend = ["CUDA", "Metal", "Vulkan"].into_iter()
+    let preferred_backend = ["CUDA", "Metal", "Vulkan"]
+        .into_iter()
         .find(|backend| available_backends.iter().any(|item| item == backend))
-        .unwrap_or("CPU").to_string();
+        .unwrap_or("CPU")
+        .to_string();
 
-    let gpu_memory_budget_bytes = profile.gpus.iter()
+    let gpu_memory_budget_bytes = profile
+        .gpus
+        .iter()
         .filter(|gpu| gpu.vram_bytes > 0)
-        .map(|gpu| gpu.vram_bytes).max()
+        .map(|gpu| gpu.vram_bytes)
+        .max()
         .map(|bytes| bytes.saturating_mul(85) / 100);
 
     let mut limitations = Vec::new();
@@ -153,10 +177,12 @@ pub fn capabilities(profile: &HardwareProfile) -> HardwareCapabilities {
         limitations.push("GPU شناسایی نشد؛ این موضوع نبود قطعی GPU را ثابت نمی‌کند.".into());
     }
     if profile.gpus.iter().any(|gpu| gpu.vram_bytes == 0) {
-        limitations.push("حافظه اختصاصی برخی GPUها قابل گزارش نبود؛ ممکن است حافظه یکپارچه باشد.".into());
+        limitations
+            .push("حافظه اختصاصی برخی GPUها قابل گزارش نبود؛ ممکن است حافظه یکپارچه باشد.".into());
     }
     limitations.push("پشتیبانی Backend در فایل اجرایی Runtime جداگانه باید بررسی شود.".into());
-    limitations.push("حداکثر اندازه مدل و سرعت اجرا بدون تحلیل فایل مدل و Benchmark تعیین نمی‌شود.".into());
+    limitations
+        .push("حداکثر اندازه مدل و سرعت اجرا بدون تحلیل فایل مدل و Benchmark تعیین نمی‌شود.".into());
 
     let has_gpu_memory_data = gpu_memory_budget_bytes.is_some();
     HardwareCapabilities {
@@ -230,13 +256,23 @@ mod tests {
     use super::*;
     fn profile() -> HardwareProfile {
         HardwareProfile {
-            os: "test".into(), os_version: "test".into(), architecture: "x86_64".into(),
-            cpu: "test cpu".into(), cpu_vendor: "test".into(), cpu_frequency_mhz: 0,
-            cpu_instruction_sets: vec!["AVX2".into()], physical_cores: 4, logical_cores: 8,
+            os: "test".into(),
+            os_version: "test".into(),
+            architecture: "x86_64".into(),
+            cpu: "test cpu".into(),
+            cpu_vendor: "test".into(),
+            cpu_frequency_mhz: 0,
+            cpu_instruction_sets: vec!["AVX2".into()],
+            physical_cores: 4,
+            logical_cores: 8,
             ram_bytes: 16 * 1024 * 1024 * 1024,
             available_ram_bytes: 8 * 1024 * 1024 * 1024,
-            gpus: vec![GpuInfo { name: "test gpu".into(), vendor: "NVIDIA".into(),
-                vram_bytes: 8 * 1024 * 1024 * 1024, driver: Some("test".into()) }],
+            gpus: vec![GpuInfo {
+                name: "test gpu".into(),
+                vendor: "NVIDIA".into(),
+                vram_bytes: 8 * 1024 * 1024 * 1024,
+                driver: Some("test".into()),
+            }],
             accelerators: vec!["CUDA".into(), "CPU".into()],
         }
     }
