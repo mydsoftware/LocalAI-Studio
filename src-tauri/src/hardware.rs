@@ -52,13 +52,27 @@ fn detect_cpu_instruction_sets() -> Vec<String> {
     let mut features = Vec::new();
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     {
-        if std::is_x86_feature_detected!("sse2") { features.push("SSE2".into()); }
-        if std::is_x86_feature_detected!("sse4.2") { features.push("SSE4.2".into()); }
-        if std::is_x86_feature_detected!("avx") { features.push("AVX".into()); }
-        if std::is_x86_feature_detected!("avx2") { features.push("AVX2".into()); }
-        if std::is_x86_feature_detected!("fma") { features.push("FMA".into()); }
-        if std::is_x86_feature_detected!("avx512f") { features.push("AVX-512F".into()); }
-        if std::is_x86_feature_detected!("bmi2") { features.push("BMI2".into()); }
+        if std::is_x86_feature_detected!("sse2") {
+            features.push("SSE2".into());
+        }
+        if std::is_x86_feature_detected!("sse4.2") {
+            features.push("SSE4.2".into());
+        }
+        if std::is_x86_feature_detected!("avx") {
+            features.push("AVX".into());
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            features.push("AVX2".into());
+        }
+        if std::is_x86_feature_detected!("fma") {
+            features.push("FMA".into());
+        }
+        if std::is_x86_feature_detected!("avx512f") {
+            features.push("AVX-512F".into());
+        }
+        if std::is_x86_feature_detected!("bmi2") {
+            features.push("BMI2".into());
+        }
     }
     #[cfg(target_arch = "aarch64")]
     features.push("NEON".into());
@@ -71,7 +85,9 @@ fn parse_nvidia_output(text: &str) -> Vec<GpuInfo> {
         let name = parts.next()?.trim_matches('"');
         let mib = parts.next()?.parse::<u64>().ok()?;
         let driver = parts.next().map(|value| value.trim_matches('"').to_string());
-        if name.is_empty() { return None; }
+        if name.is_empty() {
+            return None;
+        }
         Some(GpuInfo {
             name: name.to_string(),
             vendor: "NVIDIA".into(),
@@ -103,9 +119,15 @@ fn detect_apple_gpu() -> Vec<GpuInfo> {
 
 fn detected_accelerators(has_nvidia: bool, has_apple_gpu: bool, has_vulkan: bool) -> Vec<String> {
     let mut accelerators = Vec::new();
-    if has_nvidia { accelerators.push("CUDA".into()); }
-    if cfg!(target_os = "macos") && has_apple_gpu { accelerators.push("Metal".into()); }
-    if has_vulkan { accelerators.push("Vulkan".into()); }
+    if has_nvidia {
+        accelerators.push("CUDA".into());
+    }
+    if cfg!(target_os = "macos") && has_apple_gpu {
+        accelerators.push("Metal".into());
+    }
+    if has_vulkan {
+        accelerators.push("Vulkan".into());
+    }
     accelerators.push("CPU".into());
     accelerators
 }
@@ -140,7 +162,9 @@ pub fn capabilities(profile: &HardwareProfile) -> HardwareCapabilities {
     HardwareCapabilities {
         available_backends,
         preferred_backend,
-        supports_gpu_acceleration: profile.accelerators.iter()
+        supports_gpu_acceleration: profile
+            .accelerators
+            .iter()
             .any(|item| ["CUDA", "Metal", "Vulkan"].contains(&item.as_str())),
         recommended_memory_budget_bytes: profile.available_ram_bytes.saturating_mul(80) / 100,
         gpu_memory_budget_bytes,
@@ -149,7 +173,9 @@ pub fn capabilities(profile: &HardwareProfile) -> HardwareCapabilities {
         logical_cores: profile.logical_cores,
         confidence: if has_gpu_memory_data && !profile.cpu_instruction_sets.is_empty() {
             "medium".into()
-        } else { "low".into() },
+        } else {
+            "low".into()
+        },
         limitations,
     }
 }
@@ -158,14 +184,24 @@ pub fn scan() -> HardwareProfile {
     let mut system = System::new_all();
     system.refresh_all();
     let first_cpu = system.cpus().first();
-    let cpu = first_cpu.map(|c| c.brand().trim().to_string())
-        .filter(|value| !value.is_empty()).unwrap_or_else(|| "نامشخص".into());
-    let cpu_vendor = first_cpu.map(|c| c.vendor_id().trim().to_string())
-        .filter(|value| !value.is_empty()).unwrap_or_else(|| "نامشخص".into());
+    let cpu = first_cpu
+        .map(|c| c.brand().trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "نامشخص".into());
+    let cpu_vendor = first_cpu
+        .map(|c| c.vendor_id().trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "نامشخص".into());
     let cpu_frequency_mhz = first_cpu.map(|c| c.frequency()).unwrap_or(0);
     let mut gpus = detect_nvidia();
-    if gpus.is_empty() { gpus = detect_apple_gpu(); }
-    let vulkan_program = if cfg!(target_os = "windows") { "vulkaninfo.exe" } else { "vulkaninfo" };
+    if gpus.is_empty() {
+        gpus = detect_apple_gpu();
+    }
+    let vulkan_program = if cfg!(target_os = "windows") {
+        "vulkaninfo.exe"
+    } else {
+        "vulkaninfo"
+    };
     let has_vulkan = command_output(vulkan_program, &["--summary"]).is_some();
     let accelerators = detected_accelerators(
         gpus.iter().any(|gpu| gpu.vendor == "NVIDIA"),
@@ -176,13 +212,16 @@ pub fn scan() -> HardwareProfile {
         os: System::name().unwrap_or_else(|| "نامشخص".into()),
         os_version: System::os_version().unwrap_or_else(|| "نامشخص".into()),
         architecture: std::env::consts::ARCH.into(),
-        cpu, cpu_vendor, cpu_frequency_mhz,
+        cpu,
+        cpu_vendor,
+        cpu_frequency_mhz,
         cpu_instruction_sets: detect_cpu_instruction_sets(),
         physical_cores: system.physical_core_count().unwrap_or(0),
         logical_cores: system.cpus().len(),
         ram_bytes: system.total_memory(),
         available_ram_bytes: system.available_memory(),
-        gpus, accelerators,
+        gpus,
+        accelerators,
     }
 }
 
@@ -218,7 +257,10 @@ mod tests {
 
     #[test]
     fn reports_only_confirmed_accelerators_and_always_cpu() {
-        assert_eq!(detected_accelerators(true, false, false), vec!["CUDA", "CPU"]);
+        assert_eq!(
+            detected_accelerators(true, false, false),
+            vec!["CUDA", "CPU"]
+        );
     }
 
     #[test]
@@ -229,8 +271,14 @@ mod tests {
     #[test]
     fn capabilities_use_conservative_memory_budgets() {
         let caps = capabilities(&profile());
-        assert_eq!(caps.recommended_memory_budget_bytes, 8 * 1024 * 1024 * 1024 * 80 / 100);
-        assert_eq!(caps.gpu_memory_budget_bytes, Some(8 * 1024 * 1024 * 1024 * 85 / 100));
+        assert_eq!(
+            caps.recommended_memory_budget_bytes,
+            8 * 1024 * 1024 * 1024 * 80 / 100
+        );
+        assert_eq!(
+            caps.gpu_memory_budget_bytes,
+            Some(8 * 1024 * 1024 * 1024 * 85 / 100)
+        );
         assert_eq!(caps.preferred_backend, "CUDA");
         assert!(caps.supports_gpu_acceleration);
     }
@@ -251,6 +299,9 @@ mod tests {
         let mut hw = profile();
         hw.accelerators.clear();
         let caps = capabilities(&hw);
-        assert_eq!(caps.available_backends.first().map(String::as_str), Some("CPU"));
+        assert_eq!(
+            caps.available_backends.first().map(String::as_str),
+            Some("CPU")
+        );
     }
 }
