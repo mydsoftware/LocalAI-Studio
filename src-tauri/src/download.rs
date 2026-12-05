@@ -14,6 +14,14 @@ pub struct DownloadResult {
     pub resumed: bool,
 }
 
+fn validate_url(url: &str) -> Result<(), String> {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        Ok(())
+    } else {
+        Err("فقط URLهای HTTP/HTTPS مجاز هستند.".into())
+    }
+}
+
 fn safe_destination(destination: &Path) -> Result<PathBuf, String> {
     if destination.as_os_str().is_empty() {
         return Err("مسیر مقصد دانلود خالی است.".into());
@@ -30,9 +38,7 @@ pub fn download(
     destination: &Path,
     expected_sha256: Option<&str>,
 ) -> Result<DownloadResult, String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("فقط URLهای HTTP/HTTPS مجاز هستند.".into());
-    }
+    validate_url(url)?;
     let destination = safe_destination(destination)?;
     let temp = destination.with_extension("part");
     let existing = fs::metadata(&temp).map(|m| m.len()).unwrap_or(0);
@@ -118,11 +124,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_scheme() {
-        let result = super::download(
-            "ftp://example.com/model.gguf",
-            Path::new("target/test-model.gguf"),
-            None,
-        );
+        let result = validate_url("ftp://example.com/model.gguf");
         assert!(result.is_err());
     }
 
