@@ -46,6 +46,12 @@ fn scan_hardware() -> hardware::HardwareProfile {
 }
 
 #[tauri::command]
+fn hardware_capabilities() -> hardware::HardwareCapabilities {
+    let profile = hardware::scan();
+    hardware::capabilities(&profile)
+}
+
+#[tauri::command]
 fn list_models() -> Vec<models::ModelDescriptor> {
     models::catalog()
 }
@@ -208,6 +214,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             scan_hardware,
+            hardware_capabilities,
             list_models,
             search_models,
             recommend_model,
