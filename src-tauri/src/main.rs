@@ -70,6 +70,12 @@ fn inspect_model(model_id: String) -> Result<models::ModelDetails, String> {
 }
 
 #[tauri::command]
+fn analyze_model(model_id: String) -> Result<models::ModelAnalysis, String> {
+    let details = models::inspect_huggingface_model(model_id.trim())?;
+    Ok(models::analyze_model(&details))
+}
+
+#[tauri::command]
 fn recommend_model(model_id: String, variant_id: String) -> Option<recommendation::Recommendation> {
     let hw = hardware::scan();
     let model = models::catalog().into_iter().find(|m| m.id == model_id)?;
@@ -223,6 +229,7 @@ fn main() {
             list_models,
             search_models,
             inspect_model,
+            analyze_model,
             recommend_model,
             smart_install_plan,
             download_model,
