@@ -141,6 +141,89 @@ fn file_format(name: &str) -> String {
     .into()
 }
 
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnalyzedVariant {
+    pub file_name: String,
+    pub format: String,
+    pub quantization: Option<String>,
+    pub file_size_bytes: Option<u64>,
+    pub quantization_source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelAnalysis {
+    pub model_id: String,
+    pub files_count: usize,
+    pub total_size_bytes: Option<u64>,
+    pub formats: Vec<String>,
+    pub variants: Vec<AnalyzedVariant>,
+    pub confidence: String,
+    pub warnings: Vec<String>,
+}
+
+fn quantization_from_filename(name: &str) -> Option<String> {
+    let upper = name.to_ascii_uppercase();
+    let candidates = [
+        "IQ1_S", "IQ2_XXS", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_XS",
+        "IQ3_S", "IQ3_M", "IQ4_XS", "IQ4_NL", "Q2_K", "Q3_K_S",
+        "Q3_K_M", "Q3_K_L", "Q4_0", "Q4_1", "Q4_K_S", "Q4_K_M",
+        "Q5_0", "Q5_1", "Q5_K_S", "Q5_K_M", "Q6_K", "Q8_0",
+        "F16", "F32", "BF16",
+    ];
+    candidates.iter()
+        .find(|candidate| upper.contains(**candidate))
+        .map(|value| (*value).to_string())
+}
+
+pub fn analyze_model(details: &ModelDetails) -> ModelAnalysis {
+    let mut formats = Vec::new();
+    let mut variants = Vec::new();
+    let mut total_size = Some(0_u64);
+    let mut warnings = Vec::new();
+
+    for file in &details.files {
+        if !formats.contains(&file.format) {
+            formats.push(file.format.clone());
+        }
+        total_size = match (total_size, file.size_bytes) {
+            (Some(total), Some(size)) => Some(total.saturating_add(size)),
+            _ => None,
+        };
+        if file.format == "GGUF" {
+            let quantization = quantization_from_filename(&file.name);
+            variants.push(AnalyzedVariant {
+                file_name: file.name.clone(),
+                format: file.format.clone(),
+                quantization: quantization.clone(),
+                file_size_bytes: file.size_bytes,
+                quantization_source: quantization.as_ref().map(|_| "filename".into()),
+            });
+        }
+    }
+
+    if variants.is_empty() {
+        warnings.push("در فایل‌های فهرست‌شده فایل GGUF پیدا نشد.".into());
+    }
+    if variants.iter().any(|variant| variant.quantization.is_none()) {
+        warnings.push("Quantization بعضی فایل‌های GGUF از نام فایل قابل تشخیص نبود.".into());
+    }
+    if details.files.iter().any(|file| file.size_bytes.is_none()) {
+        warnings.push("اندازه یک یا چند فایل توسط API ارائه نشده است؛ حجم کل نامشخص است.".into());
+    }
+    warnings.push("Quantization فقط از نام فایل استخراج شده و از Header واقعی GGUF تأیید نشده است.".into());
+
+    ModelAnalysis {
+        model_id: details.id.clone(),
+        files_count: details.files.len(),
+        total_size_bytes: total_size,
+        formats,
+        variants,
+        confidence: "metadata".into(),
+        warnings,
+    }
+}
+
 pub fn inspect_huggingface_model(model_id: &str) -> Result<ModelDetails, String> {
     validate_model_id(model_id)?;
     let mut url = reqwest::Url::parse("https://huggingface.co/api/models/")
@@ -311,5 +394,55 @@ mod api_tests {
         assert_eq!(file_format("model.onnx"), "ONNX");
         assert_eq!(file_format("pytorch_model.bin"), "PyTorch");
         assert_eq!(file_format("README.md"), "Other");
+    }
+}
+
+#[cfg(test)]
+mod analyzer_tests {
+    use super::*;
+
+    fn details(files: Vec<ModelFile>) -> ModelDetails {
+        ModelDetails {
+            id: "org/test-model".into(),
+            author: Some("org".into()),
+            pipeline_tag: Some("text-generation".into()),
+            downloads: None,
+            likes: None,
+            tags: vec![],
+            files,
+            card_data: None,
+        }
+    }
+
+    #[test]
+    fn analyzes_gguf_variants_and_known_file_sizes() {
+        let analysis = analyze_model(&details(vec![
+            ModelFile { name: "model-Q4_K_M.gguf".into(), size_bytes: Some(100), format: "GGUF".into() },
+            ModelFile { name: "model-Q8_0.gguf".into(), size_bytes: Some(200), format: "GGUF".into() },
+            ModelFile { name: "README.md".into(), size_bytes: Some(10), format: "Other".into() },
+        ]));
+        assert_eq!(analysis.files_count, 3);
+        assert_eq!(analysis.total_size_bytes, Some(310));
+        assert_eq!(analysis.variants.len(), 2);
+        assert_eq!(analysis.variants[0].quantization.as_deref(), Some("Q4_K_M"));
+        assert_eq!(analysis.variants[0].quantization_source.as_deref(), Some("filename"));
+    }
+
+    #[test]
+    fn unknown_file_size_makes_total_size_unknown() {
+        let analysis = analyze_model(&details(vec![
+            ModelFile { name: "model.gguf".into(), size_bytes: None, format: "GGUF".into() },
+        ]));
+        assert_eq!(analysis.total_size_bytes, None);
+        assert!(analysis.warnings.iter().any(|warning| warning.contains("اندازه")));
+    }
+
+    #[test]
+    fn does_not_claim_quantization_when_filename_has_no_known_marker() {
+        let analysis = analyze_model(&details(vec![
+            ModelFile { name: "weights.gguf".into(), size_bytes: Some(20), format: "GGUF".into() },
+        ]));
+        assert_eq!(analysis.variants[0].quantization, None);
+        assert!(analysis.warnings.iter().any(|warning| warning.contains("Header واقعی")));
     }
 }
