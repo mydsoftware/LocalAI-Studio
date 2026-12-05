@@ -99,7 +99,6 @@ pub fn initialize(path: &Path) -> Result<()> {
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
