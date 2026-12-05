@@ -65,8 +65,8 @@ pub fn download(
     };
     let mut hasher = Sha256::new();
     if resumed {
-        let mut prefix = File::open(&temp)
-            .map_err(|e| format!("خواندن فایل ادامه دانلود ناموفق بود: {e}"))?;
+        let mut prefix =
+            File::open(&temp).map_err(|e| format!("خواندن فایل ادامه دانلود ناموفق بود: {e}"))?;
         let mut buffer = [0u8; 1024 * 1024];
         loop {
             let read = prefix
@@ -128,8 +128,7 @@ mod tests {
 
     #[test]
     fn creates_nested_destination_parent() {
-        let root =
-            std::env::temp_dir().join(format!("localai-studio-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("localai-studio-test-{}", std::process::id()));
         let path = root.join("nested/model.gguf");
         let result = safe_destination(&path);
         assert!(result.is_ok());
