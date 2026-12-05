@@ -1,10 +1,21 @@
 use rusqlite::{Connection, Result};
 use std::path::Path;
 
+const CURRENT_SCHEMA_VERSION: i64 = 1;
+
 pub fn initialize(path: &Path) -> Result<()> {
-    let conn = Connection::open(path)?;
-    conn.execute_batch(
-        "PRAGMA foreign_keys=ON;
+    let mut conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
+
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+
+    if version < 1 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "PRAGMA foreign_keys=ON;
          PRAGMA journal_mode=WAL;
          CREATE TABLE IF NOT EXISTS settings(
            key TEXT PRIMARY KEY,
@@ -79,7 +90,11 @@ pub fn initialize(path: &Path) -> Result<()> {
            peak_ram INTEGER,
            peak_vram INTEGER,
            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-         );",
-    )?;
+         );"
+        )?;
+        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+        tx.commit()?;
+    }
+
     Ok(())
 }
