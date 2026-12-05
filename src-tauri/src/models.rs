@@ -114,7 +114,9 @@ fn validate_model_id(model_id: &str) -> Result<(), String> {
             part.is_empty()
                 || *part == "."
                 || *part == ".."
-                || !part.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+                || !part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
         })
     {
         return Err("شناسه مدل Hugging Face معتبر نیست.".into());
@@ -123,7 +125,13 @@ fn validate_model_id(model_id: &str) -> Result<(), String> {
 }
 
 fn file_format(name: &str) -> String {
-    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+    match name
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "gguf" => "GGUF",
         "safetensors" => "Safetensors",
         "onnx" => "ONNX",
@@ -138,7 +146,8 @@ pub fn inspect_huggingface_model(model_id: &str) -> Result<ModelDetails, String>
     let mut url = reqwest::Url::parse("https://huggingface.co/api/models/")
         .map_err(|e| format!("ساخت نشانی Hugging Face ناموفق بود: {e}"))?;
     {
-        let mut segments = url.path_segments_mut()
+        let mut segments = url
+            .path_segments_mut()
             .map_err(|_| "ساخت مسیر API ناموفق بود.".to_string())?;
         segments.pop_if_empty();
         for part in model_id.split('/') {
@@ -151,21 +160,27 @@ pub fn inspect_huggingface_model(model_id: &str) -> Result<ModelDetails, String>
         .user_agent("LocalAI-Studio/1.0")
         .build()
         .map_err(|e| format!("ساخت کلاینت Hugging Face ناموفق بود: {e}"))?;
-    let response = client.get(url)
+    let response = client
+        .get(url)
         .send()
         .and_then(|r| r.error_for_status())
         .map_err(|e| format!("دریافت جزئیات مدل ناموفق بود: {e}"))?;
-    let model: HfModelDetails = response.json()
+    let model: HfModelDetails = response
+        .json()
         .map_err(|e| format!("پاسخ جزئیات مدل قابل خواندن نیست: {e}"))?;
 
-    let files = model.siblings.into_iter().map(|file| {
-        let size_bytes = file.size.or_else(|| file.lfs.and_then(|lfs| lfs.size));
-        ModelFile {
-            format: file_format(&file.rfilename),
-            name: file.rfilename,
-            size_bytes,
-        }
-    }).collect();
+    let files = model
+        .siblings
+        .into_iter()
+        .map(|file| {
+            let size_bytes = file.size.or_else(|| file.lfs.and_then(|lfs| lfs.size));
+            ModelFile {
+                format: file_format(&file.rfilename),
+                name: file.rfilename,
+                size_bytes,
+            }
+        })
+        .collect();
 
     Ok(ModelDetails {
         id: model.id,
