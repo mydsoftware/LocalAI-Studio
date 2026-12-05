@@ -40,7 +40,9 @@ fn parse_nvidia_output(text: &str) -> Vec<GpuInfo> {
             let mut parts = line.splitn(3, ',').map(str::trim);
             let name = parts.next()?.trim_matches('"');
             let mib = parts.next()?.parse::<u64>().ok()?;
-            let driver = parts.next().map(|value| value.trim_matches('"').to_string());
+            let driver = parts
+                .next()
+                .map(|value| value.trim_matches('"').to_string());
             if name.is_empty() {
                 return None;
             }
@@ -123,7 +125,11 @@ pub fn scan() -> HardwareProfile {
 
     // وجود ابزار به‌تنهایی کافی نیست؛ فقط در صورت اجرای موفق، Vulkan گزارش می‌شود.
     let has_vulkan = command_output(
-        if cfg!(target_os = "windows") { "vulkaninfo.exe" } else { "vulkaninfo" },
+        if cfg!(target_os = "windows") {
+            "vulkaninfo.exe"
+        } else {
+            "vulkaninfo"
+        },
         &["--summary"],
     )
     .is_some();
