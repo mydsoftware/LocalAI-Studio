@@ -134,3 +134,16 @@ Command boundary (main.rs)
   ├── runtime ───> llama-server process + local health endpoint
   └── storage ───> SQLite (App Data)
 ```
+
+
+## موتور پیشنهاد مبتنی بر شواهد (Sprint 6)
+
+فرمان جدید `recommend_model_v2` قرارداد نسخه‌دار و سازگار با فرمان قبلی ارائه می‌کند:
+
+- `runtime_support` فقط فرمت قابل قبول برای Runtime فعلی را مشخص می‌کند؛ GGUF برای مسیر llama.cpp قابل انتخاب است و فرمت‌های دیگر Unsupported هستند.
+- `task_fit` تنها با ارائه وظیفه درخواستی و وجود تطبیق متنی در task یا tags مدل Match/Mismatch می‌شود؛ در غیر این صورت Unknown است.
+- `hardware_fit` فعلاً Unknown باقی می‌ماند، چون نیاز واقعی حافظه مدل، Context و KV Cache از Header باینری استخراج نشده است.
+- فیلدهای قدیمی `estimated_ram` و `estimated_vram` در تصمیم‌گیری جدید مصرف نمی‌شوند؛ حجم دانلود نیز صرفاً شاهد حجم فایل است و معادل RAM/VRAM نیست.
+- Backend شناسایی‌شده فقط یک گزینه اولیه است؛ پشتیبانی آن در باینری Runtime نصب‌شده تا زمان بررسی قابلیت‌های Runtime نامعلوم می‌ماند.
+- هیچ امتیاز سرعت، کیفیت یا سازگاری عددی بدون Benchmark و اندازه‌گیری واقعی تولید نمی‌شود. سطح اطمینان در این مرحله `low` است.
+- فرمان قبلی `recommend_model` برای سازگاری UI قدیمی حفظ شده؛ مصرف‌کنندگان جدید باید از V2 استفاده کنند.
