@@ -235,11 +235,10 @@ fn start_download(
     let job_id = id.clone();
     std::thread::spawn(move || {
         let app_for_progress = app.clone();
-        if let Ok(state) = app.state::<AppState>().downloads.lock() {
-            let _ = state;
-        }
         if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
-            if let Some(job) = jobs.get_mut(&job_id) { job.status = "DOWNLOADING".into(); }
+            if let Some(job) = jobs.get_mut(&job_id) {
+                job.status = "DOWNLOADING".into();
+            }
         }
         let started = Instant::now();
         let mut last_bytes = 0u64;
@@ -254,19 +253,27 @@ fn start_download(
                 let elapsed = now.duration_since(last_tick).as_secs_f64();
                 let speed = if elapsed > 0.0 {
                     ((progress.downloaded_bytes.saturating_sub(last_bytes)) as f64 / elapsed) as u64
-                } else { 0 };
+                } else {
+                    0
+                };
                 last_bytes = progress.downloaded_bytes;
                 last_tick = now;
                 if let Ok(mut jobs) = app_for_progress.state::<AppState>().downloads.lock() {
                     if let Some(job) = jobs.get_mut(&job_id) {
                         job.downloaded_bytes = progress.downloaded_bytes;
                         job.total_bytes = progress.total_bytes;
-                        job.progress = progress.total_bytes
+                        job.progress = progress
+                            .total_bytes
                             .filter(|total| *total > 0)
-                            .map(|total| (progress.downloaded_bytes as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
+                            .map(|total| {
+                                (progress.downloaded_bytes as f64 / total as f64 * 100.0)
+                                    .clamp(0.0, 100.0)
+                            })
                             .unwrap_or(0.0);
                         job.speed_bytes_per_sec = speed;
-                        if job.status != "PAUSED" { job.status = "DOWNLOADING".into(); }
+                        if job.status != "PAUSED" {
+                            job.status = "DOWNLOADING".into();
+                        }
                         let _ = app_for_progress.emit("download://progress", job.clone());
                     }
                 }
@@ -282,7 +289,12 @@ fn start_download(
                         job.error = None;
                     }
                     Err(error) => {
-                        job.status = if control.is_cancelled() { "CANCELLED" } else { "FAILED" }.into();
+                        job.status = if control.is_cancelled() {
+                            "CANCELLED"
+                        } else {
+                            "FAILED"
+                        }
+                        .into();
                         job.error = Some(error);
                     }
                 }
