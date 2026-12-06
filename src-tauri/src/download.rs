@@ -15,8 +15,7 @@ pub struct DownloadResult {
 }
 
 fn validate_url(url: &str) -> Result<(), String> {
-    let parsed = reqwest::Url::parse(url)
-        .map_err(|_| "URL دانلود معتبر نیست.".to_string())?;
+    let parsed = reqwest::Url::parse(url).map_err(|_| "URL دانلود معتبر نیست.".to_string())?;
     if matches!(parsed.scheme(), "https" | "http") && parsed.host_str().is_some() {
         Ok(())
     } else {
@@ -78,7 +77,9 @@ pub fn download(
 
     let destination = safe_destination(destination)?;
     let temp = destination.with_extension("part");
-    let existing = fs::metadata(&temp).map(|metadata| metadata.len()).unwrap_or(0);
+    let existing = fs::metadata(&temp)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
     let client = Client::builder()
         .timeout(Duration::from_secs(3600))
         .user_agent("LocalAI-Studio/1.0")
@@ -131,8 +132,8 @@ pub fn download(
     let mut hasher = Sha256::new();
     let mut total = if resumed { existing } else { 0 };
     if resumed {
-        let mut prefix = File::open(&temp)
-            .map_err(|e| format!("خواندن فایل قبلی دانلود ناموفق بود: {e}"))?;
+        let mut prefix =
+            File::open(&temp).map_err(|e| format!("خواندن فایل قبلی دانلود ناموفق بود: {e}"))?;
         let mut buffer = [0u8; 1024 * 1024];
         loop {
             let read = prefix
@@ -172,8 +173,7 @@ pub fn download(
         }
     }
 
-    fs::rename(&temp, &destination)
-        .map_err(|e| format!("ثبت فایل نهایی ناموفق بود: {e}"))?;
+    fs::rename(&temp, &destination).map_err(|e| format!("ثبت فایل نهایی ناموفق بود: {e}"))?;
     Ok(DownloadResult {
         path: destination.display().to_string(),
         bytes: total,
