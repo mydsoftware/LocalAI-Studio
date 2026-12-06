@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DownloadResult {
@@ -15,11 +15,43 @@ pub struct DownloadResult {
 }
 
 fn validate_url(url: &str) -> Result<(), String> {
-    if url.starts_with("https://") || url.starts_with("http://") {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| "URL دانلود معتبر نیست.".to_string())?;
+    if matches!(parsed.scheme(), "https" | "http") && parsed.host_str().is_some() {
         Ok(())
     } else {
         Err("فقط URLهای HTTP/HTTPS مجاز هستند.".into())
     }
+}
+
+fn validate_sha256(expected: &str) -> Result<(), String> {
+    if expected.len() == 64 && expected.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err("SHA-256 مورد انتظار باید دقیقاً ۶۴ رقم هگزادسیمال باشد.".into())
+    }
+}
+
+fn parse_content_range(value: &str) -> Result<(u64, u64), String> {
+    let range = value
+        .strip_prefix("bytes ")
+        .ok_or_else(|| "هدر Content-Range معتبر نیست.".to_string())?;
+    let (span, _) = range
+        .split_once('/')
+        .ok_or_else(|| "هدر Content-Range فاقد اندازه کل است.".to_string())?;
+    let (start, end) = span
+        .split_once('-')
+        .ok_or_else(|| "بازه Content-Range معتبر نیست.".to_string())?;
+    let start = start
+        .parse::<u64>()
+        .map_err(|_| "شروع Content-Range معتبر نیست.".to_string())?;
+    let end = end
+        .parse::<u64>()
+        .map_err(|_| "پایان Content-Range معتبر نیست.".to_string())?;
+    if end < start {
+        return Err("بازه Content-Range معکوس است.".into());
+    }
+    Ok((start, end))
 }
 
 fn safe_destination(destination: &Path) -> Result<PathBuf, String> {
@@ -28,7 +60,8 @@ fn safe_destination(destination: &Path) -> Result<PathBuf, String> {
     }
     let parent = destination
         .parent()
-        .ok_or_else(|| "مسیر مقصد نامعتبر است.".to_string())?;
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|e| format!("ساخت پوشه مقصد ناموفق بود: {e}"))?;
     Ok(destination.to_path_buf())
 }
@@ -39,40 +72,67 @@ pub fn download(
     expected_sha256: Option<&str>,
 ) -> Result<DownloadResult, String> {
     validate_url(url)?;
+    if let Some(expected) = expected_sha256 {
+        validate_sha256(expected)?;
+    }
+
     let destination = safe_destination(destination)?;
     let temp = destination.with_extension("part");
-    let existing = fs::metadata(&temp).map(|m| m.len()).unwrap_or(0);
+    let existing = fs::metadata(&temp).map(|metadata| metadata.len()).unwrap_or(0);
     let client = Client::builder()
         .timeout(Duration::from_secs(3600))
         .user_agent("LocalAI-Studio/1.0")
         .build()
         .map_err(|e| format!("ساخت کلاینت دانلود ناموفق بود: {e}"))?;
-    let started = Instant::now();
+
     let mut request = client.get(url);
     if existing > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
     let mut response = request
         .send()
-        .and_then(|r| r.error_for_status())
         .map_err(|e| format!("دانلود ناموفق بود: {e}"))?;
-    let resumed = existing > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("سرور دانلود پاسخ ناموفق داد: HTTP {status}"));
+    }
+
+    let resumed = if status == reqwest::StatusCode::PARTIAL_CONTENT {
+        let header = response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| "سرور پاسخ 206 داد اما Content-Range معتبر نفرستاد.".to_string())?;
+        let (start, _) = parse_content_range(header)?;
+        if start != existing {
+            return Err(format!(
+                "سرور دانلود را از بایت {start} ادامه داد، در حالی که انتظار {existing} می‌رفت."
+            ));
+        }
+        true
+    } else {
+        false
+    };
+
     let mut file = if resumed {
-        let mut f = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&temp)
             .map_err(|e| format!("بازکردن فایل ادامه دانلود ناموفق بود: {e}"))?;
-        f.seek(SeekFrom::End(0))
+        file.seek(SeekFrom::End(0))
             .map_err(|e| format!("تنظیم موقعیت فایل ناموفق بود: {e}"))?;
-        f
+        file
     } else {
         File::create(&temp).map_err(|e| format!("ساخت فایل موقت ناموفق بود: {e}"))?
     };
+
     let mut hasher = Sha256::new();
+    let mut total = if resumed { existing } else { 0 };
     if resumed {
-        let mut prefix =
-            File::open(&temp).map_err(|e| format!("خواندن فایل ادامه دانلود ناموفق بود: {e}"))?;
+        let mut prefix = File::open(&temp)
+            .map_err(|e| format!("خواندن فایل قبلی دانلود ناموفق بود: {e}"))?;
         let mut buffer = [0u8; 1024 * 1024];
         loop {
             let read = prefix
@@ -84,7 +144,7 @@ pub fn download(
             hasher.update(&buffer[..read]);
         }
     }
-    let mut total = if resumed { existing } else { 0 };
+
     let mut buffer = [0u8; 1024 * 1024];
     loop {
         let read = response
@@ -99,17 +159,21 @@ pub fn download(
         total += read as u64;
     }
     file.flush()
+        .and_then(|_| file.sync_all())
         .map_err(|e| format!("ثبت فایل دانلود ناموفق بود: {e}"))?;
+
     let sha256 = format!("{:x}", hasher.finalize());
     if let Some(expected) = expected_sha256 {
         if !expected.eq_ignore_ascii_case(&sha256) {
+            let _ = fs::remove_file(&temp);
             return Err(format!(
-                "اعتبارسنجی SHA-256 شکست خورد؛ مقدار دریافت‌شده: {sha256}"
+                "اعتبارسنجی SHA-256 شکست خورد؛ فایل موقت حذف شد. مقدار دریافت‌شده: {sha256}"
             ));
         }
     }
-    fs::rename(&temp, &destination).map_err(|e| format!("ثبت فایل نهایی ناموفق بود: {e}"))?;
-    let _elapsed = started.elapsed();
+
+    fs::rename(&temp, &destination)
+        .map_err(|e| format!("ثبت فایل نهایی ناموفق بود: {e}"))?;
     Ok(DownloadResult {
         path: destination.display().to_string(),
         bytes: total,
@@ -124,8 +188,28 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_scheme() {
-        let result = validate_url("ftp://example.com/model.gguf");
-        assert!(result.is_err());
+        assert!(validate_url("ftp://example.com/model.gguf").is_err());
+        assert!(validate_url("file:///tmp/model.gguf").is_err());
+    }
+
+    #[test]
+    fn accepts_http_and_https_urls() {
+        assert!(validate_url("https://example.com/model.gguf").is_ok());
+        assert!(validate_url("http://localhost:8080/model.gguf").is_ok());
+    }
+
+    #[test]
+    fn validates_sha256_shape() {
+        assert!(validate_sha256(&"a".repeat(64)).is_ok());
+        assert!(validate_sha256("xyz").is_err());
+        assert!(validate_sha256(&"g".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn parses_content_range() {
+        assert_eq!(parse_content_range("bytes 10-19/100").unwrap(), (10, 19));
+        assert!(parse_content_range("bytes 19-10/100").is_err());
+        assert!(parse_content_range("items 10-19/100").is_err());
     }
 
     #[test]
@@ -136,5 +220,10 @@ mod tests {
         assert!(result.is_ok());
         assert!(path.parent().is_some_and(Path::exists));
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn accepts_destination_in_current_directory() {
+        assert!(safe_destination(Path::new("model.gguf")).is_ok());
     }
 }
