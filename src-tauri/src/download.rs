@@ -14,6 +14,45 @@ pub struct DownloadResult {
     pub resumed: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DownloadProgress {
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Default)]
+pub struct DownloadControl {
+    cancelled: std::sync::atomic::AtomicBool,
+    paused: std::sync::atomic::AtomicBool,
+}
+
+impl DownloadControl {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn wait_until_resumed(&self) -> Result<(), String> {
+        while self.paused.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.is_cancelled() {
+                return Err("دانلود توسط کاربر لغو شد.".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if self.is_cancelled() {
+            return Err("دانلود توسط کاربر لغو شد.".into());
+        }
+        Ok(())
+    }
+}
+
 fn validate_url(url: &str) -> Result<(), String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "URL دانلود معتبر نیست.".to_string())?;
     if matches!(parsed.scheme(), "https" | "http") && parsed.host_str().is_some() {
@@ -70,6 +109,19 @@ pub fn download(
     destination: &Path,
     expected_sha256: Option<&str>,
 ) -> Result<DownloadResult, String> {
+    download_with_control(url, destination, expected_sha256, &DownloadControl::default(), |_| {})
+}
+
+pub fn download_with_control<F>(
+    url: &str,
+    destination: &Path,
+    expected_sha256: Option<&str>,
+    control: &DownloadControl,
+    mut on_progress: F,
+) -> Result<DownloadResult, String>
+where
+    F: FnMut(DownloadProgress),
+{
     validate_url(url)?;
     if let Some(expected) = expected_sha256 {
         validate_sha256(expected)?;
@@ -146,8 +198,12 @@ pub fn download(
         }
     }
 
+    let response_length = response.content_length();
+    let total_bytes = response_length.map(|length| if resumed { existing.saturating_add(length) } else { length });
+    on_progress(DownloadProgress { downloaded_bytes: total, total_bytes });
     let mut buffer = vec![0u8; 1024 * 1024];
     loop {
+        control.wait_until_resumed()?;
         let read = response
             .read(&mut buffer)
             .map_err(|e| format!("خواندن دانلود ناموفق بود: {e}"))?;
@@ -158,6 +214,7 @@ pub fn download(
             .map_err(|e| format!("نوشتن فایل مدل ناموفق بود: {e}"))?;
         hasher.update(&buffer[..read]);
         total += read as u64;
+        on_progress(DownloadProgress { downloaded_bytes: total, total_bytes });
     }
     file.flush()
         .and_then(|_| file.sync_all())
