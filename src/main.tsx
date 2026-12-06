@@ -37,6 +37,23 @@ type RuntimeInfo = {
 
 type Message = { role: 'user' | 'assistant'; content: string };
 
+type ModelAnalysis = {
+  variants: { file_name: string; format: string; quantization?: string | null; file_size_bytes?: number | null }[];
+  warnings: string[];
+};
+
+type Recommendation = {
+  compatibility: string;
+  hardware_fit: string;
+  task_fit: string;
+  runtime_support: string;
+  backend: string;
+  confidence: string;
+  evidence: string[];
+  unknowns: string[];
+  warnings: string[];
+};
+
 const nav = [
   ['dashboard', 'داشبورد'],
   ['hardware', 'سخت‌افزار'],
@@ -121,6 +138,11 @@ function Models() {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
   const [plan, setPlan] = React.useState<Plan | null>(null);
+  const [selectedModel, setSelectedModel] = React.useState('');
+  const [analysis, setAnalysis] = React.useState<ModelAnalysis | null>(null);
+  const [selectedVariant, setSelectedVariant] = React.useState('');
+  const [requestedTask, setRequestedTask] = React.useState('text-generation');
+  const [recommendation, setRecommendation] = React.useState<Recommendation | null>(null);
   const [localPath, setLocalPath] = React.useState('');
 
   async function search() {
@@ -134,6 +156,33 @@ function Models() {
   }
 
   async function inspect(id: string) {
+    setError('');
+    setRecommendation(null);
+    setAnalysis(null);
+    setSelectedModel(id);
+    try {
+      const result = await invoke<ModelAnalysis>('analyze_model', { modelId: id });
+      const gguf = result.variants.filter(v => v.format === 'GGUF');
+      setAnalysis(result);
+      setSelectedVariant(gguf[0]?.file_name ?? '');
+      if (!gguf.length) setError('برای این مدل فایل GGUF پیدا نشد؛ Runtime فعلی پروژه llama.cpp است.');
+    } catch (e) { setError(String(e)); }
+  }
+
+  async function recommend() {
+    if (!selectedModel || !selectedVariant) return;
+    setError('');
+    try {
+      const result = await invoke<Recommendation>('recommend_huggingface_model', {
+        modelId: selectedModel,
+        variantFileName: selectedVariant,
+        requestedTask: requestedTask.trim() || null,
+      });
+      setRecommendation(result);
+    } catch (e) { setError(String(e)); }
+  }
+
+  async function inspectCatalog(id: string) {
     setError('');
     try {
       const result = await invoke<Plan>('smart_install_plan', { modelId: id, variantId: 'Q4_K_M' });
@@ -151,10 +200,38 @@ function Models() {
     <div className="panel-head"><div><h2>Model Explorer</h2><p>جستجو از Backend برنامه انجام می‌شود؛ Browser مستقیماً Token یا API خارجی را مدیریت نمی‌کند.</p></div></div>
     <div className="toolbar"><input className="search" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => e.key === 'Enter' && void search()} placeholder="Qwen, Llama, coding, GGUF..."/><button onClick={() => void search()}>{loading ? 'در حال جستجو…' : 'جستجو'}</button></div>
     {error && <div className="notice warn">{error}</div>}
-    {remote.map(m => <div className="model" key={m.id}><div><b>{m.id}</b><p>{m.task} · دانلود {formatNumber(m.downloads ?? 0)} · پسندیده {formatNumber(m.likes ?? 0)}</p></div><span className="tag">Hugging Face</span></div>)}
+    {remote.map(m => <div className="model" key={m.id}><div><b>{m.id}</b><p>{m.task} · دانلود {formatNumber(m.downloads ?? 0)} · پسندیده {formatNumber(m.likes ?? 0)}</p></div><button onClick={() => void inspect(m.id)}>تحلیل و پیشنهاد</button><span className="tag">Hugging Face</span></div>)}
+
+    {analysis && <div className="plan">
+      <h3>تحلیل Variant واقعی از Hugging Face</h3>
+      <p>{selectedModel}</p>
+      <label>فایل GGUF
+        <select className="search" value={selectedVariant} onChange={e => { setSelectedVariant(e.target.value); setRecommendation(null); }}>
+          {analysis.variants.filter(v => v.format === 'GGUF').map(v => <option key={v.file_name} value={v.file_name}>{v.file_name}{v.quantization ? ` · ${v.quantization}` : ''}</option>)}
+        </select>
+      </label>
+      <label>وظیفه موردنظر
+        <input className="search" value={requestedTask} onChange={e => setRequestedTask(e.target.value)} placeholder="text-generation, coding, ..." />
+      </label>
+      <button disabled={!selectedVariant} onClick={() => void recommend()}>ارزیابی سازگاری</button>
+      {analysis.warnings.map(w => <div className="notice warn" key={w}>{w}</div>)}
+      {recommendation && <>
+        <div className="stats">
+          <div>سازگاری<strong>{recommendation.compatibility}</strong></div>
+          <div>تناسب سخت‌افزار<strong>{recommendation.hardware_fit}</strong></div>
+          <div>تناسب وظیفه<strong>{recommendation.task_fit}</strong></div>
+          <div>Runtime<strong>{recommendation.runtime_support}</strong></div>
+          <div>Backend<strong>{recommendation.backend}</strong></div>
+          <div>اطمینان<strong>{recommendation.confidence}</strong></div>
+        </div>
+        <h4>شواهد</h4>{recommendation.evidence.map((item, i) => <div className="notice" key={i}>{item}</div>)}
+        <h4>موارد نامشخص</h4>{recommendation.unknowns.map((item, i) => <div className="notice warn" key={i}>{item}</div>)}
+        {recommendation.warnings.map((item, i) => <div className="notice warn" key={i}>{item}</div>)}
+      </>}
+    </div>}
 
     <h3>پیشنهادهای اولیه قابل تحلیل</h3>
-    {models.map(m => <div className="model" key={m.id}><div><b>{m.name}</b><p>{m.task} · {m.quant} · {m.size}</p></div><button onClick={() => void inspect(m.id)}>Smart Plan</button></div>)}
+    {models.map(m => <div className="model" key={m.id}><div><b>{m.name}</b><p>{m.task} · {m.quant} · {m.size}</p></div><button onClick={() => void inspectCatalog(m.id)}>Smart Plan</button></div>)}
     {plan && <div className="plan"><h3>برنامه نصب پیشنهادی</h3><p>{plan.model} / {plan.variant}</p><div className="stats"><div>امتیاز<strong>{plan.compatibility_score}%</strong></div><div>Runtime<strong>{plan.runtime}</strong></div><div>Backend<strong>{plan.backend}</strong></div><div>RAM تخمینی<strong>{bytes(plan.estimated_memory)}</strong></div></div>{plan.warnings.map(w => <div className="notice warn" key={w}>{w}</div>)}</div>}
 
     <div className="panel">
