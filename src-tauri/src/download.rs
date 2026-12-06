@@ -232,7 +232,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("localai-download-{name}-{}-{nonce}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "localai-download-{name}-{}-{nonce}",
+            std::process::id()
+        ))
     }
 
     fn serve_once(body: &'static [u8]) -> (String, std::thread::JoinHandle<()>) {
@@ -254,7 +257,14 @@ mod tests {
             let range = request.lines().find_map(|line| {
                 let (name, value) = line.split_once(':')?;
                 name.eq_ignore_ascii_case("range")
-                    .then(|| value.trim().strip_prefix("bytes=")?.trim_end_matches('-').parse::<usize>().ok())
+                    .then(|| {
+                        value
+                            .trim()
+                            .strip_prefix("bytes=")?
+                            .trim_end_matches('-')
+                            .parse::<usize>()
+                            .ok()
+                    })
                     .flatten()
             });
             let start = range.unwrap_or(0).min(body.len());
@@ -273,7 +283,8 @@ mod tests {
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     payload.len()
-                ).unwrap();
+                )
+                .unwrap();
             }
             stream.write_all(payload).unwrap();
             stream.flush().unwrap();
