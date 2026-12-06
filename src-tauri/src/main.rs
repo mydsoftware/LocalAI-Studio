@@ -101,6 +101,56 @@ fn recommend_model_v2(
 }
 
 #[tauri::command]
+fn recommend_huggingface_model(
+    model_id: String,
+    variant_file_name: String,
+    requested_task: Option<String>,
+) -> Result<recommendation::RecommendationV2, String> {
+    let details = models::inspect_huggingface_model(model_id.trim())?;
+    let file = details
+        .files
+        .iter()
+        .find(|file| file.name == variant_file_name)
+        .ok_or_else(|| "فایل انتخاب‌شده در اطلاعات فعلی Hugging Face پیدا نشد.".to_string())?;
+    if file.format != "GGUF" {
+        return Err("در Runtime فعلی فقط Variantهای GGUF قابل پیشنهاد برای llama.cpp هستند.".into());
+    }
+
+    let analysis = models::analyze_model(&details);
+    let analyzed = analysis
+        .variants
+        .iter()
+        .find(|variant| variant.file_name == file.name);
+    let model = models::ModelDescriptor {
+        id: details.id.clone(),
+        name: details.id.rsplit('/').next().unwrap_or(&details.id).to_string(),
+        author: details.author.clone().unwrap_or_default(),
+        architecture: None,
+        parameter_count: None,
+        context_length: None,
+        task: details.pipeline_tag.clone().unwrap_or_default(),
+        variants: Vec::new(),
+        downloads: details.downloads,
+        likes: details.likes,
+        tags: details.tags.clone(),
+    };
+    let variant = models::ModelVariant {
+        id: file.name.clone(),
+        format: file.format.clone(),
+        quantization: analyzed.and_then(|item| item.quantization.clone()),
+        file_size: file.size_bytes.unwrap_or(0),
+        estimated_ram: 0,
+        estimated_vram: 0,
+    };
+    Ok(recommendation::recommend_v2(
+        &hardware::scan(),
+        &model,
+        &variant,
+        requested_task.as_deref(),
+    ))
+}
+
+#[tauri::command]
 fn smart_install_plan(
     model_id: String,
     variant_id: String,
@@ -245,6 +295,7 @@ fn main() {
             analyze_model,
             recommend_model,
             recommend_model_v2,
+            recommend_huggingface_model,
             smart_install_plan,
             download_model,
             runtime_status,
