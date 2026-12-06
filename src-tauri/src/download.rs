@@ -134,7 +134,7 @@ pub fn download(
     if resumed {
         let mut prefix =
             File::open(&temp).map_err(|e| format!("خواندن فایل قبلی دانلود ناموفق بود: {e}"))?;
-        let mut buffer = [0u8; 1024 * 1024];
+        let mut buffer = vec![0u8; 1024 * 1024];
         loop {
             let read = prefix
                 .read(&mut buffer)
@@ -146,7 +146,7 @@ pub fn download(
         }
     }
 
-    let mut buffer = [0u8; 1024 * 1024];
+    let mut buffer = vec![0u8; 1024 * 1024];
     loop {
         let read = response
             .read(&mut buffer)
