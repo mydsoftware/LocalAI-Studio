@@ -113,7 +113,9 @@ fn recommend_huggingface_model(
         .find(|file| file.name == variant_file_name)
         .ok_or_else(|| "فایل انتخاب‌شده در اطلاعات فعلی Hugging Face پیدا نشد.".to_string())?;
     if file.format != "GGUF" {
-        return Err("در Runtime فعلی فقط Variantهای GGUF قابل پیشنهاد برای llama.cpp هستند.".into());
+        return Err(
+            "در Runtime فعلی فقط Variantهای GGUF قابل پیشنهاد برای llama.cpp هستند.".into(),
+        );
     }
 
     let analysis = models::analyze_model(&details);
@@ -123,7 +125,12 @@ fn recommend_huggingface_model(
         .find(|variant| variant.file_name == file.name);
     let model = models::ModelDescriptor {
         id: details.id.clone(),
-        name: details.id.rsplit('/').next().unwrap_or(&details.id).to_string(),
+        name: details
+            .id
+            .rsplit('/')
+            .next()
+            .unwrap_or(&details.id)
+            .to_string(),
         author: details.author.clone().unwrap_or_default(),
         architecture: None,
         parameter_count: None,
