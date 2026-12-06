@@ -78,13 +78,8 @@ fn analyze_model(model_id: String) -> Result<models::ModelAnalysis, String> {
 #[tauri::command]
 fn recommend_model(model_id: String, variant_id: String) -> Option<recommendation::Recommendation> {
     let hw = hardware::scan();
-    let model = models::catalog()
-        .into_iter()
-        .find(|m| m.id == model_id)?;
-    let variant = model
-        .variants
-        .iter()
-        .find(|v| v.id == variant_id)?;
+    let model = models::catalog().into_iter().find(|m| m.id == model_id)?;
+    let variant = model.variants.iter().find(|v| v.id == variant_id)?;
     Some(recommendation::recommend(&hw, &model, variant))
 }
 
@@ -111,9 +106,14 @@ fn smart_install_plan(
     variant_id: String,
 ) -> Result<core::InstallationPlan, String> {
     let hw = hardware::scan();
-    let model = models::catalog().into_iter().find(|m| m.id == model_id)
+    let model = models::catalog()
+        .into_iter()
+        .find(|m| m.id == model_id)
         .ok_or_else(|| "مدل در کاتالوگ محلی پیدا نشد.".to_string())?;
-    let variant = model.variants.iter().find(|v| v.id == variant_id)
+    let variant = model
+        .variants
+        .iter()
+        .find(|v| v.id == variant_id)
         .ok_or_else(|| "Variant انتخاب‌شده پیدا نشد.".to_string())?;
     Ok(core::create_install_plan(&hw, &model, variant))
 }
@@ -143,9 +143,7 @@ fn runtime_health(port: Option<u16>) -> bool {
 
 #[tauri::command]
 fn running_models(state: State<AppState>) -> Vec<RunningModel> {
-    let mut running = state
-        .running
-        .lock().expect("running mutex poisoned");
+    let mut running = state.running.lock().expect("running mutex poisoned");
     running.retain(|_, child| child.try_wait().ok().flatten().is_none());
     running
         .iter()
@@ -166,8 +164,10 @@ fn start_model(
         .canonicalize()
         .map_err(|_| "مسیر مدل معتبر نیست یا فایل در دسترس نیست.".to_string())?;
     let id = canonical.display().to_string();
-    let mut running = state.running.lock()
-        .map_err(|_| "قفل Process Manager خراب است.".to_string())?;
+    let mut running = state
+        .running
+        .lock()
+        .map_err(|_| "قفل Process Manager خراب است.")?;
     if let Some(child) = running.get_mut(&id) {
         if child.try_wait().map_err(|e| e.to_string())?.is_none() {
             return Ok(RunningModel {
