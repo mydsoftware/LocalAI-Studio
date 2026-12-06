@@ -306,7 +306,12 @@ mod tests {
     #[test]
     fn unknown_requested_task_is_not_assumed_to_match() {
         let (model, variant) = model("GGUF", 100, 0, 0);
-        let rec = recommend_v2(&hardware(8_000_000_000, 0, vec!["CPU"]), &model, &variant, None);
+        let rec = recommend_v2(
+            &hardware(8_000_000_000, 0, vec!["CPU"]),
+            &model,
+            &variant,
+            None,
+        );
         assert_eq!(rec.task_fit, "Unknown");
     }
 
@@ -326,7 +331,12 @@ mod tests {
     #[test]
     fn detected_gpu_does_not_claim_runtime_backend_support() {
         let (model, variant) = model("GGUF", 100, 0, 0);
-        let rec = recommend_v2(&hardware(64_000_000_000, 24_000_000_000, vec!["CUDA"]), &model, &variant, None);
+        let rec = recommend_v2(
+            &hardware(64_000_000_000, 24_000_000_000, vec!["CUDA"]),
+            &model,
+            &variant,
+            None,
+        );
         assert_eq!(rec.backend, "CUDA");
         assert!(rec
             .unknowns
