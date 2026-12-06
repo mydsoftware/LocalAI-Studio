@@ -188,7 +188,9 @@ fn stop_model(model_path: String, state: State<AppState>) -> Result<bool, String
         .canonicalize()
         .map(|p| p.display().to_string())
         .unwrap_or(model_path);
-    let mut running = state.running.lock()
+    let mut running = state
+        .running
+        .lock()
         .map_err(|_| "قفل Process Manager خراب است.".to_string())?;
     if let Some(mut child) = running.remove(&id) {
         runtime::stop_child(&mut child)?;
