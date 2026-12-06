@@ -60,7 +60,9 @@ pub fn recommend_v2(
         evidence.push("فرمت GGUF با مسیر llama.cpp در نسخه فعلی پروژه هم‌خوان است.".to_string());
         "Supported"
     } else {
-        warnings.push("فرمت این Variant در Runtime اصلی فعلی (llama.cpp) پشتیبانی‌شده اعلام نمی‌شود.".into());
+        warnings.push(
+            "فرمت این Variant در Runtime اصلی فعلی (llama.cpp) پشتیبانی‌شده اعلام نمی‌شود.".into(),
+        );
         "Unsupported"
     };
 
@@ -75,7 +77,10 @@ pub fn recommend_v2(
     };
 
     if hw.available_ram_bytes > 0 {
-        evidence.push(format!("RAM آزاد گزارش‌شده سیستم: {} بایت؛ این مقدار به‌تنهایی نیاز حافظه مدل را مشخص نمی‌کند.", hw.available_ram_bytes));
+        evidence.push(format!(
+            "RAM آزاد گزارش‌شده سیستم: {} بایت؛ این مقدار به‌تنهایی نیاز حافظه مدل را مشخص نمی‌کند.",
+            hw.available_ram_bytes
+        ));
     } else {
         unknowns.push("RAM آزاد سیستم در دسترس نیست.".into());
     }
@@ -92,10 +97,13 @@ pub fn recommend_v2(
         }
     } else {
         "CPU"
-    }.to_string();
+    }
+    .to_string();
 
     if backend != "CPU" {
-        warnings.push(format!("شتاب‌دهنده {backend} روی سیستم شناسایی شده؛ پشتیبانی آن در باینری Runtime نصب‌شده هنوز تأیید نشده است."));
+        warnings.push(format!(
+            "شتاب‌دهنده {backend} روی سیستم شناسایی شده؛ پشتیبانی آن در باینری Runtime نصب‌شده هنوز تأیید نشده است."
+        ));
         unknowns.push("قابلیت Backend در باینری واقعی llama.cpp بررسی نشده است.".into());
     } else {
         evidence.push("CPU به‌عنوان مسیر پایه و جایگزین در دسترس است.".into());
@@ -103,11 +111,18 @@ pub fn recommend_v2(
 
     let task_fit = match task_matches(model, requested_task) {
         Some(true) => {
-            evidence.push(format!("وظیفه مدل ({}) با وظیفه درخواستی تطبیق متنی دارد.", model.task));
+            evidence.push(format!(
+                "وظیفه مدل ({}) با وظیفه درخواستی تطبیق متنی دارد.",
+                model.task
+            ));
             "Match"
         }
         Some(false) => {
-            warnings.push(format!("وظیفه اعلام‌شده مدل ({}) با درخواست ({}) تطبیق متنی ندارد.", model.task, requested_task.unwrap_or_default()));
+            warnings.push(format!(
+                "وظیفه اعلام‌شده مدل ({}) با درخواست ({}) تطبیق متنی ندارد.",
+                model.task,
+                requested_task.unwrap_or_default()
+            ));
             "Mismatch"
         }
         None => {
@@ -117,18 +132,26 @@ pub fn recommend_v2(
     };
 
     if let Some(size) = (variant.file_size > 0).then_some(variant.file_size) {
-        evidence.push(format!("حجم دانلود اعلام‌شده: {size} بایت؛ این عدد معادل RAM/VRAM موردنیاز نیست."));
+        evidence.push(format!(
+            "حجم دانلود اعلام‌شده: {size} بایت؛ این عدد معادل RAM/VRAM موردنیاز نیست."
+        ));
     } else {
         unknowns.push("حجم دانلود Variant مشخص نیست.".into());
     }
     if variant.quantization.is_some() {
-        unknowns.push("Quantization فعلی ممکن است از نام فایل آمده باشد و با Header باینری تأیید نشده است.".into());
+        unknowns.push(
+            "Quantization فعلی ممکن است از نام فایل آمده باشد و با Header باینری تأیید نشده است."
+                .into(),
+        );
     }
     if model.context_length.is_none() {
         unknowns.push("Context Length مدل مشخص نیست.".into());
     }
 
-    warnings.push("هیچ امتیاز سرعت، کیفیت یا احتمال اجرای موفق بدون Benchmark و تحلیل باینری تولید نشده است.".into());
+    warnings.push(
+        "هیچ امتیاز سرعت، کیفیت یا احتمال اجرای موفق بدون Benchmark و تحلیل باینری تولید نشده است."
+            .into(),
+    );
     let compatibility = if runtime_support == "Unsupported" {
         "Unsupported"
     } else {
@@ -178,25 +201,57 @@ mod tests {
 
     fn hardware(ram: u64, vram: u64, accelerators: Vec<&str>) -> HardwareProfile {
         HardwareProfile {
-            os: "test".into(), os_version: "test".into(), architecture: "x86_64".into(),
-            cpu: "test cpu".into(), cpu_vendor: "test".into(), cpu_frequency_mhz: 0,
-            cpu_instruction_sets: vec!["AVX2".into()], physical_cores: 4, logical_cores: 8,
-            ram_bytes: ram, available_ram_bytes: ram,
-            gpus: if vram > 0 { vec![GpuInfo { name: "test gpu".into(), vendor: "test".into(), vram_bytes: vram, driver: None }] } else { vec![] },
+            os: "test".into(),
+            os_version: "test".into(),
+            architecture: "x86_64".into(),
+            cpu: "test cpu".into(),
+            cpu_vendor: "test".into(),
+            cpu_frequency_mhz: 0,
+            cpu_instruction_sets: vec!["AVX2".into()],
+            physical_cores: 4,
+            logical_cores: 8,
+            ram_bytes: ram,
+            available_ram_bytes: ram,
+            gpus: if vram > 0 {
+                vec![GpuInfo {
+                    name: "test gpu".into(),
+                    vendor: "test".into(),
+                    vram_bytes: vram,
+                    driver: None,
+                }]
+            } else {
+                vec![]
+            },
             accelerators: accelerators.into_iter().map(str::to_string).collect(),
         }
     }
 
-    fn model(format: &str, file_size: u64, estimated_ram: u64, estimated_vram: u64) -> (ModelDescriptor, ModelVariant) {
+    fn model(
+        format: &str,
+        file_size: u64,
+        estimated_ram: u64,
+        estimated_vram: u64,
+    ) -> (ModelDescriptor, ModelVariant) {
         let model = ModelDescriptor {
-            id: "org/test".into(), name: "test".into(), author: "org".into(),
-            architecture: None, parameter_count: None, context_length: None,
-            task: "coding".into(), variants: vec![], downloads: None, likes: None,
+            id: "org/test".into(),
+            name: "test".into(),
+            author: "org".into(),
+            architecture: None,
+            parameter_count: None,
+            context_length: None,
+            task: "coding".into(),
+            variants: vec![],
+            downloads: None,
+            likes: None,
             tags: vec!["coding".into()],
         };
         let variant = ModelVariant {
-            id: "variant".into(), format: format.into(), quantization: Some("Q4_K_M".into()),
-            file_size, estimated_ram, estimated_vram,
+            id: "variant".into(),
+            format: format.into(),
+            quantization: Some("Q4_K_M".into()),
+            file_size,
+            estimated_ram,
+            estimated_vram,
         };
         (model, variant)
     }
@@ -204,26 +259,47 @@ mod tests {
     #[test]
     fn memory_fit_stays_unknown_even_when_legacy_estimates_exist() {
         let (model, variant) = model("GGUF", 5_000_000_000, 7_000_000_000, 5_000_000_000);
-        let rec = recommend_v2(&hardware(32_000_000_000, 12_000_000_000, vec!["CUDA"]), &model, &variant, None);
+        let rec = recommend_v2(
+            &hardware(32_000_000_000, 12_000_000_000, vec!["CUDA"]),
+            &model,
+            &variant,
+            None,
+        );
         assert_eq!(rec.hardware_fit, "Unknown");
         assert_eq!(rec.compatibility, "Unknown");
         assert_eq!(rec.confidence, "low");
-        assert!(rec.unknowns.iter().any(|item| item.contains("تخمین‌های قدیمی")));
+        assert!(rec
+            .unknowns
+            .iter()
+            .any(|item| item.contains("تخمین‌های قدیمی")));
     }
 
     #[test]
     fn file_size_is_evidence_not_a_memory_estimate() {
         let (model, variant) = model("GGUF", 1234, 0, 0);
-        let rec = recommend_v2(&hardware(8_000_000_000, 0, vec!["CPU"]), &model, &variant, None);
+        let rec = recommend_v2(
+            &hardware(8_000_000_000, 0, vec!["CPU"]),
+            &model,
+            &variant,
+            None,
+        );
         assert!(rec.evidence.iter().any(|item| item.contains("1234 بایت")));
-        assert!(rec.evidence.iter().any(|item| item.contains("معادل RAM/VRAM")));
+        assert!(rec
+            .evidence
+            .iter()
+            .any(|item| item.contains("معادل RAM/VRAM")));
         assert_eq!(rec.hardware_fit, "Unknown");
     }
 
     #[test]
     fn task_fit_uses_requested_task_and_model_tags() {
         let (model, variant) = model("GGUF", 100, 0, 0);
-        let rec = recommend_v2(&hardware(8_000_000_000, 0, vec!["CPU"]), &model, &variant, Some("coding"));
+        let rec = recommend_v2(
+            &hardware(8_000_000_000, 0, vec!["CPU"]),
+            &model,
+            &variant,
+            Some("coding"),
+        );
         assert_eq!(rec.task_fit, "Match");
     }
 
@@ -237,7 +313,12 @@ mod tests {
     #[test]
     fn non_gguf_is_not_claimed_as_supported_by_llama_cpp() {
         let (model, variant) = model("Safetensors", 100, 0, 0);
-        let rec = recommend_v2(&hardware(64_000_000_000, 24_000_000_000, vec!["CUDA"]), &model, &variant, None);
+        let rec = recommend_v2(
+            &hardware(64_000_000_000, 24_000_000_000, vec!["CUDA"]),
+            &model,
+            &variant,
+            None,
+        );
         assert_eq!(rec.runtime_support, "Unsupported");
         assert_eq!(rec.compatibility, "Unsupported");
     }
@@ -247,7 +328,10 @@ mod tests {
         let (model, variant) = model("GGUF", 100, 0, 0);
         let rec = recommend_v2(&hardware(64_000_000_000, 24_000_000_000, vec!["CUDA"]), &model, &variant, None);
         assert_eq!(rec.backend, "CUDA");
-        assert!(rec.unknowns.iter().any(|item| item.contains("باینری واقعی")));
+        assert!(rec
+            .unknowns
+            .iter()
+            .any(|item| item.contains("باینری واقعی")));
     }
 
     #[test]
