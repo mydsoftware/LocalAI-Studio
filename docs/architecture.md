@@ -77,7 +77,10 @@
 | `search_models` | query, limit | فهرست نتایج Hugging Face |
 | `recommend_model` | model_id, variant_id | Recommendation یا null |
 | `smart_install_plan` | model_id, variant_id | InstallationPlan یا خطا |
-| `download_model` | url, destination, expected_sha256 | DownloadResult یا خطا |
+| `download_model` | url, destination, expected_sha256 | دانلود مستقیم سازگار با API قبلی |
+| `start_download` | url, destination, expected_sha256 | شناسه Job ناهمگام |
+| `list_downloads` | ندارد | وضعیت Jobهای دانلود در حافظه |
+| `pause_download` / `resume_download` / `cancel_download` | id | کنترل چرخه دانلود |
 | `runtime_status` | ندارد | فهرست وضعیت Runtime |
 | `runtime_health` | port اختیاری | boolean |
 | `running_models` | ندارد | فهرست Processهای تحت مدیریت |
@@ -149,7 +152,9 @@ Command boundary (main.rs)
 - آزمون‌های واحد برای طرح URL، شکل SHA-256، Content-Range و مسیر مقصد اضافه شده‌اند.
 - آزمون یکپارچه با TCP/HTTP server محلی، دانلود کامل و اعتبارسنجی SHA-256، ادامه دانلود از پاسخ 206/Content-Range و حذف فایل موقت در صورت شکست checksum اضافه شده است.
 
-محدودیت‌های باقی‌مانده این مرحله: مدیریت چند دانلود هم‌زمان، شناسه و وضعیت پایدار Job، Progress/Speed/ETA، Pause/Cancel از UI، کنترل فضای آزاد دیسک و آزمون یکپارچه با سرور HTTP محلی هنوز پیاده‌سازی نشده‌اند. تا تکمیل این موارد، Sprint 7 باز است و این فرمان نباید به‌عنوان Download Manager کامل معرفی شود.
+در لایه مدیریت Job، فرمان‌های ناهمگام start/list/pause/resume/cancel و رویداد `download://progress` افزوده شده‌اند. وضعیت و سرعت لحظه‌ای در حافظه برنامه نگهداری می‌شود و کنترل Pause/Cancel در حلقه دریافت داده بررسی می‌شود. فرمان قدیمی download_model برای سازگاری حفظ شده است.
+
+محدودیت‌های باقی‌مانده: وضعیت Job هنوز در SQLite پایدار نشده و با بستن برنامه بازیابی نمی‌شود؛ رابط کاربری مدیریت دانلود، ETA، محدودیت تعداد هم‌زمان، کنترل فضای آزاد دیسک و تست‌های Pause/Cancel هنوز تکمیل نشده‌اند. بنابراین Sprint 7 همچنان باز است.
 
 ## موتور پیشنهاد مبتنی بر شواهد (Sprint 6)
 
