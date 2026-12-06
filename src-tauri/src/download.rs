@@ -226,4 +226,113 @@ mod tests {
     fn accepts_destination_in_current_directory() {
         assert!(safe_destination(Path::new("model.gguf")).is_ok());
     }
+
+    fn test_directory(name: &str) -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("localai-download-{name}-{}-{nonce}", std::process::id()))
+    }
+
+    fn serve_once(body: &'static [u8]) -> (String, std::thread::JoinHandle<()>) {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            use std::io::Read as _;
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                if stream.read(&mut byte).unwrap() == 0 {
+                    break;
+                }
+                request.push(byte[0]);
+            }
+            let request = String::from_utf8_lossy(&request);
+            let range = request.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("range")
+                    .then(|| value.trim().strip_prefix("bytes=")?.trim_end_matches('-').parse::<usize>().ok())
+                    .flatten()
+            });
+            let start = range.unwrap_or(0).min(body.len());
+            let payload = &body[start..];
+            if range.is_some() {
+                write!(
+                    stream,
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                    payload.len(),
+                    start,
+                    body.len().saturating_sub(1),
+                    body.len()
+                ).unwrap();
+            } else {
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                ).unwrap();
+            }
+            stream.write_all(payload).unwrap();
+            stream.flush().unwrap();
+        });
+        (format!("http://{address}/model.gguf"), handle)
+    }
+
+    #[test]
+    fn downloads_from_local_http_server_and_verifies_checksum() {
+        let body = b"local model payload";
+        let (url, server) = serve_once(body);
+        let root = test_directory("normal");
+        let destination = root.join("model.gguf");
+        let expected = format!("{:x}", Sha256::digest(body));
+
+        let result = download(&url, &destination, Some(&expected)).unwrap();
+        server.join().unwrap();
+
+        assert_eq!(result.bytes, body.len() as u64);
+        assert!(!result.resumed);
+        assert_eq!(fs::read(&destination).unwrap(), body);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn resumes_partial_download_from_valid_content_range() {
+        let body = b"complete-model-payload";
+        let split = 8;
+        let (url, server) = serve_once(body);
+        let root = test_directory("resume");
+        fs::create_dir_all(&root).unwrap();
+        let destination = root.join("model.gguf");
+        let temp = destination.with_extension("part");
+        fs::write(&temp, &body[..split]).unwrap();
+        let expected = format!("{:x}", Sha256::digest(body));
+
+        let result = download(&url, &destination, Some(&expected)).unwrap();
+        server.join().unwrap();
+
+        assert!(result.resumed);
+        assert_eq!(result.bytes, body.len() as u64);
+        assert_eq!(fs::read(&destination).unwrap(), body);
+        assert!(!temp.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn removes_partial_file_when_checksum_does_not_match() {
+        let body = b"corrupted-or-untrusted-payload";
+        let (url, server) = serve_once(body);
+        let root = test_directory("checksum");
+        let destination = root.join("model.gguf");
+
+        let result = download(&url, &destination, Some(&"0".repeat(64)));
+        server.join().unwrap();
+
+        assert!(result.is_err());
+        assert!(!destination.exists());
+        assert!(!destination.with_extension("part").exists());
+        let _ = fs::remove_dir_all(root);
+    }
 }
