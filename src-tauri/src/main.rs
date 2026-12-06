@@ -10,12 +10,28 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::Mutex;
-use tauri::{Manager, State};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+use tauri::{Emitter, Manager, State};
 
 #[derive(Default)]
 struct AppState {
     running: Mutex<HashMap<String, Child>>,
+    downloads: Mutex<HashMap<String, DownloadJob>>,
+    download_controls: Mutex<HashMap<String, Arc<download::DownloadControl>>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DownloadJob {
+    id: String,
+    url: String,
+    destination: String,
+    status: String,
+    progress: f64,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    speed_bytes_per_sec: u64,
+    error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -188,6 +204,136 @@ fn download_model(
     )
 }
 
+
+#[tauri::command]
+fn start_download(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    url: String,
+    destination: String,
+    expected_sha256: Option<String>,
+) -> Result<String, String> {
+    if url.trim().is_empty() || destination.trim().is_empty() {
+        return Err("آدرس دانلود و مسیر ذخیره‌سازی الزامی هستند.".into());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let control = Arc::new(download::DownloadControl::default());
+    let job = DownloadJob {
+        id: id.clone(),
+        url: url.clone(),
+        destination: destination.clone(),
+        status: "QUEUED".into(),
+        progress: 0.0,
+        downloaded_bytes: 0,
+        total_bytes: None,
+        speed_bytes_per_sec: 0,
+        error: None,
+    };
+    state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?.insert(id.clone(), job);
+    state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?.insert(id.clone(), control.clone());
+
+    let job_id = id.clone();
+    std::thread::spawn(move || {
+        let app_for_progress = app.clone();
+        if let Ok(state) = app.state::<AppState>().downloads.lock() {
+            let _ = state;
+        }
+        if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
+            if let Some(job) = jobs.get_mut(&job_id) { job.status = "DOWNLOADING".into(); }
+        }
+        let started = Instant::now();
+        let mut last_bytes = 0u64;
+        let mut last_tick = Instant::now();
+        let result = download::download_with_control(
+            &url,
+            &PathBuf::from(&destination),
+            expected_sha256.as_deref(),
+            &control,
+            |progress| {
+                let now = Instant::now();
+                let elapsed = now.duration_since(last_tick).as_secs_f64();
+                let speed = if elapsed > 0.0 {
+                    ((progress.downloaded_bytes.saturating_sub(last_bytes)) as f64 / elapsed) as u64
+                } else { 0 };
+                last_bytes = progress.downloaded_bytes;
+                last_tick = now;
+                if let Ok(mut jobs) = app_for_progress.state::<AppState>().downloads.lock() {
+                    if let Some(job) = jobs.get_mut(&job_id) {
+                        job.downloaded_bytes = progress.downloaded_bytes;
+                        job.total_bytes = progress.total_bytes;
+                        job.progress = progress.total_bytes
+                            .filter(|total| *total > 0)
+                            .map(|total| (progress.downloaded_bytes as f64 / total as f64 * 100.0).clamp(0.0, 100.0))
+                            .unwrap_or(0.0);
+                        job.speed_bytes_per_sec = speed;
+                        if job.status != "PAUSED" { job.status = "DOWNLOADING".into(); }
+                        let _ = app_for_progress.emit("download://progress", job.clone());
+                    }
+                }
+            },
+        );
+        if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
+            if let Some(job) = jobs.get_mut(&job_id) {
+                match result {
+                    Ok(result) => {
+                        job.status = "COMPLETED".into();
+                        job.progress = 100.0;
+                        job.downloaded_bytes = result.bytes;
+                        job.error = None;
+                    }
+                    Err(error) => {
+                        job.status = if control.is_cancelled() { "CANCELLED" } else { "FAILED" }.into();
+                        job.error = Some(error);
+                    }
+                }
+                job.speed_bytes_per_sec = 0;
+                let _ = app.emit("download://progress", job.clone());
+            }
+        }
+        let _elapsed = started.elapsed();
+    });
+    Ok(id)
+}
+
+#[tauri::command]
+fn list_downloads(state: State<AppState>) -> Result<Vec<DownloadJob>, String> {
+    let jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    Ok(jobs.values().cloned().collect())
+}
+
+#[tauri::command]
+fn pause_download(id: String, state: State<AppState>) -> Result<(), String> {
+    let controls = state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+    let control = controls.get(&id).ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
+    control.set_paused(true);
+    drop(controls);
+    if let Some(job) = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?.get_mut(&id) {
+        job.status = "PAUSED".into();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn resume_download(id: String, state: State<AppState>) -> Result<(), String> {
+    let controls = state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+    let control = controls.get(&id).ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
+    control.set_paused(false);
+    drop(controls);
+    if let Some(job) = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?.get_mut(&id) {
+        job.status = "DOWNLOADING".into();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_download(id: String, state: State<AppState>) -> Result<(), String> {
+    let controls = state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+    let control = controls.get(&id).ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
+    control.cancel();
+    control.set_paused(false);
+    Ok(())
+}
+
 #[tauri::command]
 fn runtime_status() -> Vec<runtime::RuntimeStatus> {
     runtime::detect_all()
@@ -305,6 +451,11 @@ fn main() {
             recommend_huggingface_model,
             smart_install_plan,
             download_model,
+            start_download,
+            list_downloads,
+            pause_download,
+            resume_download,
+            cancel_download,
             runtime_status,
             runtime_health,
             running_models,
