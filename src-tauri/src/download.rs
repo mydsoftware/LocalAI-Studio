@@ -109,7 +109,13 @@ pub fn download(
     destination: &Path,
     expected_sha256: Option<&str>,
 ) -> Result<DownloadResult, String> {
-    download_with_control(url, destination, expected_sha256, &DownloadControl::default(), |_| {})
+    download_with_control(
+        url,
+        destination,
+        expected_sha256,
+        &DownloadControl::default(),
+        |_| {},
+    )
 }
 
 pub fn download_with_control<F>(
@@ -199,8 +205,17 @@ where
     }
 
     let response_length = response.content_length();
-    let total_bytes = response_length.map(|length| if resumed { existing.saturating_add(length) } else { length });
-    on_progress(DownloadProgress { downloaded_bytes: total, total_bytes });
+    let total_bytes = response_length.map(|length| {
+        if resumed {
+            existing.saturating_add(length)
+        } else {
+            length
+        }
+    });
+    on_progress(DownloadProgress {
+        downloaded_bytes: total,
+        total_bytes,
+    });
     let mut buffer = vec![0u8; 1024 * 1024];
     loop {
         control.wait_until_resumed()?;
@@ -214,7 +229,10 @@ where
             .map_err(|e| format!("نوشتن فایل مدل ناموفق بود: {e}"))?;
         hasher.update(&buffer[..read]);
         total += read as u64;
-        on_progress(DownloadProgress { downloaded_bytes: total, total_bytes });
+        on_progress(DownloadProgress {
+            downloaded_bytes: total,
+            total_bytes,
+        });
     }
     file.flush()
         .and_then(|_| file.sync_all())
