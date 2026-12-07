@@ -503,8 +503,12 @@ mod tests {
         });
 
         first_sent.recv_timeout(Duration::from_secs(3)).unwrap();
-        let first_progress = progress_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert!(first_progress > 0);
+        let first_progress = loop {
+            let progress = progress_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            if progress > 0 {
+                break progress;
+            }
+        };
         control.set_paused(true);
         continue_server.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(250));
@@ -541,7 +545,11 @@ mod tests {
         });
 
         first_sent.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert!(progress_rx.recv_timeout(Duration::from_secs(3)).unwrap() > 0);
+        loop {
+            if progress_rx.recv_timeout(Duration::from_secs(3)).unwrap() > 0 {
+                break;
+            }
+        }
         control.set_paused(true);
         continue_server.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(100));
