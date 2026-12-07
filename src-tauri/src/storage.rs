@@ -110,14 +110,10 @@ pub fn initialize(path: &Path) -> Result<()> {
         tx.commit()?;
     }
 
-    let current_version: i64 =
-        conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let current_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if current_version < 2 {
         let tx = conn.transaction()?;
-        tx.execute(
-            "ALTER TABLE downloads ADD COLUMN expected_sha256 TEXT",
-            [],
-        )?;
+        tx.execute("ALTER TABLE downloads ADD COLUMN expected_sha256 TEXT", [])?;
         tx.pragma_update(None, "user_version", 2_i64)?;
         tx.commit()?;
     }
