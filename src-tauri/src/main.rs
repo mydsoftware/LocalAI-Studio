@@ -430,8 +430,13 @@ fn resume_download(
         .cloned()
         .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     drop(controls);
-    let mut jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
-    let job = jobs.get_mut(&id).ok_or_else(|| "دانلود پیدا نشد.".to_string())?;
+    let mut jobs = state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    let job = jobs
+        .get_mut(&id)
+        .ok_or_else(|| "دانلود پیدا نشد.".to_string())?;
     if job.status != "PAUSED" {
         return Err("فقط دانلود متوقف‌شده قابل ادامه است.".into());
     }
