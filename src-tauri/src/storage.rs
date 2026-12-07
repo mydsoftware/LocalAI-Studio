@@ -239,7 +239,8 @@ mod tests {
         assert_eq!(rows[0].id, "job-1");
         assert_eq!(rows[0].status, "DOWNLOADING");
         assert_eq!(rows[0].progress, 42.5);
-        assert_eq!(rows[0].expected_sha256.as_deref(), Some("a".repeat(64).as_str()));
+        let expected_checksum = "a".repeat(64);
+        assert_eq!(rows[0].expected_sha256.as_deref(), Some(expected_checksum.as_str()));
         recover_interrupted_downloads(&path).expect("interrupted jobs should recover");
         let rows = list_downloads(&path).expect("recovered rows should load");
         assert_eq!(rows[0].status, "INTERRUPTED");
