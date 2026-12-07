@@ -129,6 +129,27 @@ mod tests {
     }
 
     #[test]
+    fn persists_download_jobs_and_marks_interrupted_jobs() {
+        let path = test_database("download-persistence");
+        let _ = std::fs::remove_file(&path);
+        initialize(&path).expect("database should initialize");
+        save_download(
+            &path, "job-1", "https://example.com/model.gguf", "/models/model.gguf",
+            "DOWNLOADING", 42.5, 425, Some(1000), None,
+        ).expect("download should persist");
+        let rows = list_downloads(&path).expect("download rows should load");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "job-1");
+        assert_eq!(rows[0].3, "DOWNLOADING");
+        assert_eq!(rows[0].4, 42.5);
+        recover_interrupted_downloads(&path).expect("interrupted jobs should recover");
+        let rows = list_downloads(&path).expect("recovered rows should load");
+        assert_eq!(rows[0].3, "INTERRUPTED");
+        assert!(rows[0].7.as_deref().unwrap_or_default().contains("بسته"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn rejects_newer_schema_versions() {
         let path = test_database("future-schema");
         let _ = std::fs::remove_file(&path);
