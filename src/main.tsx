@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import './styles.css';
 import { useStudio } from './store';
+import { downloadActions, estimateDownloadEta, formatDownloadBytes } from './downloads';
 
 type Descriptor = {
   id: string;
@@ -314,34 +315,27 @@ function Downloads() {
     {error && <div className="notice warn">{error}</div>}
     {!jobs.length && <div className="notice">هنوز دانلودی ثبت نشده است.</div>}
     {jobs.map(job => {
-      const eta = job.total_bytes && job.speed_bytes_per_sec > 0
-        ? Math.ceil(Math.max(0, job.total_bytes - job.downloaded_bytes) / job.speed_bytes_per_sec)
-        : null;
+      const eta = estimateDownloadEta(job.total_bytes, job.downloaded_bytes, job.speed_bytes_per_sec);
+      const actions = downloadActions(job.status);
       return <article className="download-job" key={job.id}>
         <div className="panel-head"><b>{job.destination.split(/[\\/]/).pop() || job.destination}</b><span className={job.status === 'COMPLETED' ? 'good' : job.status === 'FAILED' || job.status === 'INTERRUPTED' ? 'warn' : 'tag'}>{job.status}</span></div>
         <div className="progress-track"><div className="progress-fill" style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }} /></div>
         <div className="download-meta">
           <span>{job.progress.toFixed(1)}٪</span>
-          <span>{formatBytes(job.downloaded_bytes)}{job.total_bytes ? ` / ${formatBytes(job.total_bytes)}` : ''}</span>
-          <span>{job.speed_bytes_per_sec ? `${formatBytes(job.speed_bytes_per_sec)}/s` : '—'}</span>
+          <span>{formatDownloadBytes(job.downloaded_bytes)}{job.total_bytes ? ` / ${formatDownloadBytes(job.total_bytes)}` : ''}</span>
+          <span>{job.speed_bytes_per_sec ? `${formatDownloadBytes(job.speed_bytes_per_sec)}/s` : '—'}</span>
           <span>{eta === null ? 'زمان نامشخص' : `باقی‌مانده: ${Math.floor(eta / 60)}:${String(eta % 60).padStart(2, '0')}`}</span>
         </div>
         {job.error && <div className="notice warn">{job.error}</div>}
         <div className="download-actions">
-          {job.status === 'DOWNLOADING' && <button onClick={() => void control('pause_download', job.id)}>مکث</button>}
-          {job.status === 'PAUSED' && <button onClick={() => void control('resume_download', job.id)}>ادامه</button>}
-          {['QUEUED', 'DOWNLOADING', 'PAUSED'].includes(job.status) && <button className="danger" onClick={() => void control('cancel_download', job.id)}>لغو</button>}
+          {actions.canPause && <button onClick={() => void control('pause_download', job.id)}>مکث</button>}
+          {actions.canResume && <button onClick={() => void control('resume_download', job.id)}>ادامه</button>}
+          {actions.canCancel && <button className="danger" onClick={() => void control('cancel_download', job.id)}>لغو</button>}
+          {actions.canRetry && <button onClick={() => void invoke<string>('start_download', { url: job.url, destination: job.destination, expectedSha256: null }).then(refresh).catch(e => setError(String(e)))}>تلاش دوباره / ادامه فایل</button>}
         </div>
       </article>;
     })}
   </section>;
-}
-
-function formatBytes(value: number) {
-  if (!value) return '۰ بایت';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
-  return `${(value / Math.pow(1024, index)).toFixed(1)} ${units[index]}`;
 }
 
 function Runtime() {
