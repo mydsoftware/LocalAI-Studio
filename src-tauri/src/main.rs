@@ -285,7 +285,16 @@ fn start_download(
         .clone()
         .ok_or_else(|| "پایگاه داده هنوز آماده نیست؛ دانلود ثبت نشد.".to_string())?;
 
-    // Persist first: a failed database write must not leave an orphan in-memory job.
+    let mut jobs = state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    let mut controls = state
+        .download_controls
+        .lock()
+        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+
+    // Persist before publishing the job to the in-memory queues.
     storage::save_download(
         &database_path,
         &storage::DownloadRecord {
@@ -301,14 +310,6 @@ fn start_download(
     )
     .map_err(|e| format!("ذخیره وضعیت دانلود ناموفق بود: {e}"))?;
 
-    let mut jobs = state
-        .downloads
-        .lock()
-        .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
-    let mut controls = state
-        .download_controls
-        .lock()
-        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
     jobs.insert(id.clone(), job.clone());
     controls.insert(id.clone(), control.clone());
     drop(controls);
