@@ -491,9 +491,15 @@ mod tests {
         let worker_destination = destination.clone();
         let (progress_tx, progress_rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            download_with_control(&url, &worker_destination, None, &worker_control, |progress| {
-                let _ = progress_tx.send(progress.downloaded_bytes);
-            })
+            download_with_control(
+                &url,
+                &worker_destination,
+                None,
+                &worker_control,
+                |progress| {
+                    let _ = progress_tx.send(progress.downloaded_bytes);
+                },
+            )
         });
 
         first_sent.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -523,9 +529,15 @@ mod tests {
         let worker_destination = destination.clone();
         let (progress_tx, progress_rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            download_with_control(&url, &worker_destination, None, &worker_control, |progress| {
-                let _ = progress_tx.send(progress.downloaded_bytes);
-            })
+            download_with_control(
+                &url,
+                &worker_destination,
+                None,
+                &worker_control,
+                |progress| {
+                    let _ = progress_tx.send(progress.downloaded_bytes);
+                },
+            )
         });
 
         first_sent.recv_timeout(Duration::from_secs(3)).unwrap();
