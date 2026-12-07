@@ -329,7 +329,13 @@ fn start_download(
                     job.error = Some(error);
                     let snapshot = job.clone();
                     drop(jobs);
-                    persist_download_job(&app, &snapshot);
+                    let mut snapshot = snapshot;
+                    if let Err(persist_error) = persist_download_job(&app, &snapshot) {
+                        snapshot.error = Some(format!(
+                            "{} | هشدار ذخیره‌سازی: {persist_error}",
+                            snapshot.error.as_deref().unwrap_or("دانلود متوقف شد")
+                        ));
+                    }
                     let _ = app.emit("download://progress", snapshot);
                 }
             }
@@ -383,7 +389,12 @@ fn start_download(
                         }
                         let snapshot = job.clone();
                         drop(jobs);
-                        persist_download_job(&app_for_progress, &snapshot);
+                        let mut snapshot = snapshot;
+                        if let Err(persist_error) =
+                            persist_download_job(&app_for_progress, &snapshot)
+                        {
+                            snapshot.error = Some(format!("هشدار ذخیره‌سازی وضعیت دانلود: {persist_error}"));
+                        }
                         let _ = app_for_progress.emit("download://progress", snapshot);
                     }
                 }
@@ -411,7 +422,13 @@ fn start_download(
                 job.speed_bytes_per_sec = 0;
                 let snapshot = job.clone();
                 drop(jobs);
-                persist_download_job(&app, &snapshot);
+                let mut snapshot = snapshot;
+                if let Err(persist_error) = persist_download_job(&app, &snapshot) {
+                    snapshot.error = Some(format!(
+                        "{} | هشدار ذخیره‌سازی: {persist_error}",
+                        snapshot.error.as_deref().unwrap_or("وضعیت نهایی دانلود")
+                    ));
+                }
                 let _ = app.emit("download://progress", snapshot);
             }
         }
@@ -432,24 +449,28 @@ fn list_downloads(state: State<AppState>) -> Result<Vec<DownloadJob>, String> {
     Ok(jobs.values().cloned().collect())
 }
 
-fn persist_download_job(app: &tauri::AppHandle, job: &DownloadJob) {
+fn persist_download_job(app: &tauri::AppHandle, job: &DownloadJob) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let path = state.db_path.lock().ok().and_then(|path| path.clone());
-    if let Some(path) = path {
-        let _ = storage::save_download(
-            &path,
-            &storage::DownloadRecord {
-                id: job.id.clone(),
-                url: job.url.clone(),
-                destination: job.destination.clone(),
-                status: job.status.clone(),
-                progress: job.progress,
-                downloaded_bytes: job.downloaded_bytes,
-                total_bytes: job.total_bytes,
-                error: job.error.clone(),
-            },
-        );
-    }
+    let path = state
+        .db_path
+        .lock()
+        .map_err(|_| "قفل مسیر پایگاه داده در دسترس نیست.".to_string())?
+        .clone()
+        .ok_or_else(|| "مسیر پایگاه داده تنظیم نشده است.".to_string())?;
+    storage::save_download(
+        &path,
+        &storage::DownloadRecord {
+            id: job.id.clone(),
+            url: job.url.clone(),
+            destination: job.destination.clone(),
+            status: job.status.clone(),
+            progress: job.progress,
+            downloaded_bytes: job.downloaded_bytes,
+            total_bytes: job.total_bytes,
+            error: job.error.clone(),
+        },
+    )
+    .map_err(|error| format!("ذخیره وضعیت دانلود ناموفق بود: {error}"))
 }
 
 #[tauri::command]
@@ -476,7 +497,7 @@ fn pause_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> 
     job.status = "PAUSED".into();
     let snapshot = job.clone();
     drop(jobs);
-    persist_download_job(&app, &snapshot);
+    persist_download_job(&app, &snapshot)?;
     let _ = app.emit("download://progress", snapshot);
     Ok(())
 }
