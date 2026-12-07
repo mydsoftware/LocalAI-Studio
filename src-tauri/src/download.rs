@@ -94,6 +94,30 @@ fn parse_content_range(value: &str) -> Result<(u64, u64), String> {
     Ok((start, end))
 }
 
+fn validate_available_space(available_bytes: Option<u64>, required_bytes: Option<u64>) -> Result<(), String> {
+    let (Some(available), Some(required)) = (available_bytes, required_bytes) else {
+        return Ok(());
+    };
+    if available < required {
+        return Err(format!(
+            "فضای خالی دیسک کافی نیست؛ {} بایت لازم است و {} بایت در دسترس است.",
+            required, available
+        ));
+    }
+    Ok(())
+}
+
+fn available_space_for(path: &Path) -> Option<u64> {
+    let target = path.parent()?.canonicalize().ok()?;
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks
+        .list()
+        .iter()
+        .filter(|disk| target.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().components().count())
+        .map(|disk| disk.available_space())
+}
+
 fn safe_destination(destination: &Path) -> Result<PathBuf, String> {
     if destination.as_os_str().is_empty() {
         return Err("مسیر مقصد دانلود خالی است.".into());
@@ -158,6 +182,12 @@ where
         return Err(format!("سرور دانلود پاسخ ناموفق داد: HTTP {status}"));
     }
 
+    let response_length = response.content_length();
+    validate_available_space(
+        available_space_for(&destination),
+        response_length,
+    )?;
+
     let resumed = if status == reqwest::StatusCode::PARTIAL_CONTENT {
         let header = response
             .headers()
@@ -206,7 +236,6 @@ where
         }
     }
 
-    let response_length = response.content_length();
     let total_bytes = response_length.map(|length| {
         if resumed {
             existing.saturating_add(length)
@@ -262,6 +291,37 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_download_when_known_required_size_exceeds_available_space() {
+        assert!(validate_available_space(Some(99), Some(100)).is_err());
+        assert!(validate_available_space(Some(100), Some(100)).is_ok());
+    }
+
+    #[test]
+    fn skips_space_preflight_when_size_or_disk_information_is_unknown() {
+        assert!(validate_available_space(None, Some(100)).is_ok());
+        assert!(validate_available_space(Some(100), None).is_ok());
+    }
+
+    #[test]
+    fn cancellation_interrupts_a_paused_download_wait() {
+        let control = DownloadControl::default();
+        control.set_paused(true);
+        control.cancel();
+        assert!(control.wait_until_resumed().is_err());
+    }
+
+    #[test]
+    fn paused_download_wait_resumes_after_unpause() {
+        let control = std::sync::Arc::new(DownloadControl::default());
+        control.set_paused(true);
+        let worker_control = std::sync::Arc::clone(&control);
+        let worker = std::thread::spawn(move || worker_control.wait_until_resumed());
+        std::thread::sleep(Duration::from_millis(30));
+        control.set_paused(false);
+        assert!(worker.join().unwrap().is_ok());
+    }
 
     #[test]
     fn rejects_unsupported_scheme() {
