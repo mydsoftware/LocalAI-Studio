@@ -47,6 +47,7 @@ type DownloadJob = {
   progress: number;
   downloaded_bytes: number;
   total_bytes?: number | null;
+  expected_sha256?: string | null;
   speed_bytes_per_sec: number;
   error?: string | null;
 };
