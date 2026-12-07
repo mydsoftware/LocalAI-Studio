@@ -535,7 +535,7 @@ fn resume_download(
     };
     let snapshot = job.clone();
     drop(jobs);
-    persist_download_job(&app, &snapshot);
+    persist_download_job(&app, &snapshot)?;
     let _ = app.emit("download://progress", snapshot);
     Ok(())
 }
