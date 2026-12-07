@@ -2,7 +2,7 @@ use rusqlite::{Connection, Result};
 use std::path::Path;
 use std::time::Duration;
 
-const CURRENT_SCHEMA_VERSION: i64 = 1;
+const CURRENT_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DownloadRecord {
@@ -13,6 +13,7 @@ pub struct DownloadRecord {
     pub progress: f64,
     pub downloaded_bytes: u64,
     pub total_bytes: Option<u64>,
+    pub expected_sha256: Option<String>,
     pub error: Option<String>,
 }
 
@@ -105,7 +106,19 @@ pub fn initialize(path: &Path) -> Result<()> {
            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
          );",
         )?;
-        tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
+        tx.pragma_update(None, "user_version", 1_i64)?;
+        tx.commit()?;
+    }
+
+    let current_version: i64 =
+        conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if current_version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute(
+            "ALTER TABLE downloads ADD COLUMN expected_sha256 TEXT",
+            [],
+        )?;
+        tx.pragma_update(None, "user_version", 2_i64)?;
         tx.commit()?;
     }
 
@@ -116,12 +129,13 @@ pub fn save_download(path: &Path, download: &DownloadRecord) -> Result<()> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.execute(
-        "INSERT INTO downloads (id, model_id, url, destination, status, progress, downloaded_bytes, total_bytes, error, updated_at)
-         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, CURRENT_TIMESTAMP)
+        "INSERT INTO downloads (id, model_id, url, destination, status, progress, downloaded_bytes, total_bytes, expected_sha256, error, updated_at)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, CURRENT_TIMESTAMP)
          ON CONFLICT(id) DO UPDATE SET
            url=excluded.url, destination=excluded.destination, status=excluded.status,
            progress=excluded.progress, downloaded_bytes=excluded.downloaded_bytes,
-           total_bytes=excluded.total_bytes, error=excluded.error, updated_at=CURRENT_TIMESTAMP",
+           total_bytes=excluded.total_bytes, expected_sha256=excluded.expected_sha256,
+           error=excluded.error, updated_at=CURRENT_TIMESTAMP",
         rusqlite::params![
             download.id,
             download.url,
@@ -130,6 +144,7 @@ pub fn save_download(path: &Path, download: &DownloadRecord) -> Result<()> {
             download.progress,
             download.downloaded_bytes as i64,
             download.total_bytes.map(|value| value as i64),
+            download.expected_sha256,
             download.error
         ],
     )?;
@@ -140,7 +155,7 @@ pub fn list_downloads(path: &Path) -> Result<Vec<DownloadRecord>> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     let mut statement = conn.prepare(
-        "SELECT id, url, destination, status, progress, downloaded_bytes, total_bytes, error
+        "SELECT id, url, destination, status, progress, downloaded_bytes, total_bytes, expected_sha256, error
          FROM downloads ORDER BY updated_at DESC",
     )?;
     let rows = statement.query_map([], |row| {
@@ -152,7 +167,8 @@ pub fn list_downloads(path: &Path) -> Result<Vec<DownloadRecord>> {
             progress: row.get(4)?,
             downloaded_bytes: row.get::<_, i64>(5)? as u64,
             total_bytes: row.get::<_, Option<i64>>(6)?.map(|value| value as u64),
-            error: row.get(7)?,
+            expected_sha256: row.get(7)?,
+            error: row.get(8)?,
         })
     })?;
     rows.collect()
@@ -213,6 +229,7 @@ mod tests {
                 progress: 42.5,
                 downloaded_bytes: 425,
                 total_bytes: Some(1000),
+                expected_sha256: Some("a".repeat(64)),
                 error: None,
             },
         )
@@ -222,6 +239,7 @@ mod tests {
         assert_eq!(rows[0].id, "job-1");
         assert_eq!(rows[0].status, "DOWNLOADING");
         assert_eq!(rows[0].progress, 42.5);
+        assert_eq!(rows[0].expected_sha256.as_deref(), Some("a".repeat(64).as_str()));
         recover_interrupted_downloads(&path).expect("interrupted jobs should recover");
         let rows = list_downloads(&path).expect("recovered rows should load");
         assert_eq!(rows[0].status, "INTERRUPTED");
@@ -230,6 +248,36 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("بسته"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn migrates_version_one_downloads_with_checksum_column() {
+        let path = test_database("migration-v1-downloads");
+        let _ = std::fs::remove_file(&path);
+        let conn = Connection::open(&path).expect("v1 database should open");
+        conn.execute_batch(
+            "CREATE TABLE downloads(id TEXT PRIMARY KEY);
+             PRAGMA user_version=1;",
+        )
+        .expect("v1 schema should be created");
+        drop(conn);
+
+        initialize(&path).expect("v1 schema should migrate");
+        let conn = Connection::open(&path).expect("migrated database should open");
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("schema version should be readable");
+        let has_checksum: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('downloads') WHERE name='expected_sha256'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("checksum column should exist");
+        assert_eq!(version, 2);
+        assert_eq!(has_checksum, 1);
+        drop(conn);
         let _ = std::fs::remove_file(path);
     }
 
