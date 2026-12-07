@@ -356,6 +356,9 @@ fn start_download(
                 let _ = app.emit("download://progress", snapshot);
             }
         }
+        if let Ok(mut controls) = app.state::<AppState>().download_controls.lock() {
+            controls.remove(&job_id);
+        }
         let _elapsed = started.elapsed();
     });
     Ok(id)
