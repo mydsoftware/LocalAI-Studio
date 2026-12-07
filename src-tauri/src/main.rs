@@ -221,10 +221,18 @@ fn start_download(
         download::validate_download_checksum(expected)?;
     }
     {
-        let jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
-        let active = jobs.values().filter(|job| matches!(job.status.as_str(), "QUEUED" | "DOWNLOADING" | "PAUSED")).count();
+        let jobs = state
+            .downloads
+            .lock()
+            .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+        let active = jobs
+            .values()
+            .filter(|job| matches!(job.status.as_str(), "QUEUED" | "DOWNLOADING" | "PAUSED"))
+            .count();
         if active >= 2 {
-            return Err("حداکثر دو دانلود هم‌زمان مجاز است؛ پس از پایان یکی، دوباره تلاش کنید.".into());
+            return Err(
+                "حداکثر دو دانلود هم‌زمان مجاز است؛ پس از پایان یکی، دوباره تلاش کنید.".into(),
+            );
         }
     }
     let id = uuid::Uuid::new_v4().to_string();
@@ -250,9 +258,24 @@ fn start_download(
         .lock()
         .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?
         .insert(id.clone(), control.clone());
-    if let Some(path) = state.db_path.lock().map_err(|_| "مسیر پایگاه داده در دسترس نیست.")?.clone() {
-        storage::save_download(&path, &job.id, &job.url, &job.destination, &job.status, job.progress, job.downloaded_bytes, job.total_bytes, job.error.as_deref())
-            .map_err(|e| format!("ذخیره وضعیت دانلود ناموفق بود: {e}"))?;
+    if let Some(path) = state
+        .db_path
+        .lock()
+        .map_err(|_| "مسیر پایگاه داده در دسترس نیست.")?
+        .clone()
+    {
+        storage::save_download(
+            &path,
+            &job.id,
+            &job.url,
+            &job.destination,
+            &job.status,
+            job.progress,
+            job.downloaded_bytes,
+            job.total_bytes,
+            job.error.as_deref(),
+        )
+        .map_err(|e| format!("ذخیره وضعیت دانلود ناموفق بود: {e}"))?;
     }
 
     let job_id = id.clone();
@@ -350,8 +373,15 @@ fn persist_download_job(app: &tauri::AppHandle, job: &DownloadJob) {
     let path = state.db_path.lock().ok().and_then(|path| path.clone());
     if let Some(path) = path {
         let _ = storage::save_download(
-            &path, &job.id, &job.url, &job.destination, &job.status,
-            job.progress, job.downloaded_bytes, job.total_bytes, job.error.as_deref(),
+            &path,
+            &job.id,
+            &job.url,
+            &job.destination,
+            &job.status,
+            job.progress,
+            job.downloaded_bytes,
+            job.total_bytes,
+            job.error.as_deref(),
         );
     }
 }
@@ -367,8 +397,13 @@ fn pause_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> 
         .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     control.set_paused(true);
     drop(controls);
-    let mut jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
-    let job = jobs.get_mut(&id).ok_or_else(|| "دانلود پیدا نشد.".to_string())?;
+    let mut jobs = state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    let job = jobs
+        .get_mut(&id)
+        .ok_or_else(|| "دانلود پیدا نشد.".to_string())?;
     if !matches!(job.status.as_str(), "QUEUED" | "DOWNLOADING" | "PAUSED") {
         return Err("این دانلود دیگر فعال نیست.".into());
     }
@@ -381,7 +416,11 @@ fn pause_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> 
 }
 
 #[tauri::command]
-fn resume_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> Result<(), String> {
+fn resume_download(
+    app: tauri::AppHandle,
+    id: String,
+    state: State<AppState>,
+) -> Result<(), String> {
     let controls = state
         .download_controls
         .lock()
@@ -525,14 +564,32 @@ fn main() {
             storage::initialize(&database_path)?;
             storage::recover_interrupted_downloads(&database_path)?;
             let app_state = app.state::<AppState>();
-            *app_state.db_path.lock().map_err(|_| "قفل مسیر پایگاه داده در دسترس نیست.")? = Some(database_path.clone());
+            *app_state
+                .db_path
+                .lock()
+                .map_err(|_| "قفل مسیر پایگاه داده در دسترس نیست.")? = Some(database_path.clone());
             let restored = storage::list_downloads(&database_path)?;
-            let mut jobs = app_state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
-            for (id, url, destination, status, progress, downloaded_bytes, total_bytes, error) in restored {
-                jobs.insert(id.clone(), DownloadJob {
-                    id, url, destination, status, progress, downloaded_bytes, total_bytes,
-                    speed_bytes_per_sec: 0, error,
-                });
+            let mut jobs = app_state
+                .downloads
+                .lock()
+                .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+            for (id, url, destination, status, progress, downloaded_bytes, total_bytes, error) in
+                restored
+            {
+                jobs.insert(
+                    id.clone(),
+                    DownloadJob {
+                        id,
+                        url,
+                        destination,
+                        status,
+                        progress,
+                        downloaded_bytes,
+                        total_bytes,
+                        speed_bytes_per_sec: 0,
+                        error,
+                    },
+                );
             }
             Ok(())
         })
