@@ -29,6 +29,16 @@ struct DownloadSlots {
     changed: Condvar,
 }
 
+struct DownloadSlotGuard<'a> {
+    slots: &'a DownloadSlots,
+}
+
+impl Drop for DownloadSlotGuard<'_> {
+    fn drop(&mut self) {
+        self.slots.release();
+    }
+}
+
 impl DownloadSlots {
     fn acquire(&self, control: &download::DownloadControl) -> Result<(), String> {
         let mut active = self
@@ -268,37 +278,41 @@ fn start_download(
         speed_bytes_per_sec: 0,
         error: None,
     };
-    state
-        .downloads
-        .lock()
-        .map_err(|_| "قفل دانلودها در دسترس نیست.")?
-        .insert(id.clone(), job.clone());
-    state
-        .download_controls
-        .lock()
-        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?
-        .insert(id.clone(), control.clone());
-    if let Some(path) = state
+    let database_path = state
         .db_path
         .lock()
-        .map_err(|_| "مسیر پایگاه داده در دسترس نیست.")?
+        .map_err(|_| "قفل مسیر پایگاه داده در دسترس نیست.")?
         .clone()
-    {
-        storage::save_download(
-            &path,
-            &storage::DownloadRecord {
-                id: job.id.clone(),
-                url: job.url.clone(),
-                destination: job.destination.clone(),
-                status: job.status.clone(),
-                progress: job.progress,
-                downloaded_bytes: job.downloaded_bytes,
-                total_bytes: job.total_bytes,
-                error: job.error.clone(),
-            },
-        )
-        .map_err(|e| format!("ذخیره وضعیت دانلود ناموفق بود: {e}"))?;
-    }
+        .ok_or_else(|| "پایگاه داده هنوز آماده نیست؛ دانلود ثبت نشد.".to_string())?;
+
+    // Persist first: a failed database write must not leave an orphan in-memory job.
+    storage::save_download(
+        &database_path,
+        &storage::DownloadRecord {
+            id: job.id.clone(),
+            url: job.url.clone(),
+            destination: job.destination.clone(),
+            status: job.status.clone(),
+            progress: job.progress,
+            downloaded_bytes: job.downloaded_bytes,
+            total_bytes: job.total_bytes,
+            error: job.error.clone(),
+        },
+    )
+    .map_err(|e| format!("ذخیره وضعیت دانلود ناموفق بود: {e}"))?;
+
+    let mut jobs = state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    let mut controls = state
+        .download_controls
+        .lock()
+        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+    jobs.insert(id.clone(), job.clone());
+    controls.insert(id.clone(), control.clone());
+    drop(controls);
+    drop(jobs);
 
     let job_id = id.clone();
     std::thread::spawn(move || {
@@ -329,6 +343,10 @@ fn start_download(
                 job.status = "DOWNLOADING".into();
             }
         }
+        let app_state = app.state::<AppState>();
+        let _slot_guard = DownloadSlotGuard {
+            slots: &app_state.download_slots,
+        };
         let started = Instant::now();
         let mut last_bytes = 0u64;
         let mut last_tick = Instant::now();
@@ -371,7 +389,6 @@ fn start_download(
                 }
             },
         );
-        app.state::<AppState>().download_slots.release();
         if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
             if let Some(job) = jobs.get_mut(&job_id) {
                 match result {
