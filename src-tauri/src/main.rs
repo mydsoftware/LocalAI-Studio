@@ -388,6 +388,7 @@ fn resume_download(app: tauri::AppHandle, id: String, state: State<AppState>) ->
         .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
     let control = controls
         .get(&id)
+        .cloned()
         .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     drop(controls);
     let mut jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
