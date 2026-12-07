@@ -600,6 +600,65 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    fn serve_truncated_once(
+        body: &'static [u8],
+        sent_bytes: usize,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            use std::io::Read as _;
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while !request.ends_with(b"\\r\\n\\r\\n") {
+                if stream.read(&mut byte).unwrap() == 0 {
+                    break;
+                }
+                request.push(byte[0]);
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n",
+                body.len()
+            )
+            .unwrap();
+            stream
+                .write_all(&body[..sent_bytes.min(body.len())])
+                .unwrap();
+            stream.flush().unwrap();
+            // Dropping the connection before Content-Length bytes simulates a network interruption.
+        });
+        (format!("http://{address}/model.gguf"), handle)
+    }
+
+    #[test]
+    fn resumes_after_interrupted_http_connection() {
+        let body = b"network-interruption-resume-payload";
+        let split = 11;
+        let root = test_directory("network-recovery");
+        let destination = root.join("model.gguf");
+        let partial = destination.with_extension("part");
+
+        let (interrupted_url, interrupted_server) = serve_truncated_once(body, split);
+        let interrupted = download(&interrupted_url, &destination, None);
+        interrupted_server.join().unwrap();
+        assert!(interrupted.is_err());
+        assert_eq!(fs::read(&partial).unwrap(), &body[..split]);
+        assert!(!destination.exists());
+
+        let (resume_url, resume_server) = serve_once(body);
+        let resumed = download(&resume_url, &destination, None).unwrap();
+        resume_server.join().unwrap();
+
+        assert!(resumed.resumed);
+        assert_eq!(resumed.bytes, body.len() as u64);
+        assert_eq!(fs::read(&destination).unwrap(), body);
+        assert!(!partial.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn removes_partial_file_when_checksum_does_not_match() {
         let body = b"corrupted-or-untrusted-payload";
