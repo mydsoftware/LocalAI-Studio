@@ -3,6 +3,18 @@ use std::path::Path;
 
 const CURRENT_SCHEMA_VERSION: i64 = 1;
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloadRecord {
+    pub id: String,
+    pub url: String,
+    pub destination: String,
+    pub status: String,
+    pub progress: f64,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub error: Option<String>,
+}
+
 pub fn initialize(path: &Path) -> Result<()> {
     let mut conn = Connection::open(path)?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
@@ -99,6 +111,60 @@ pub fn initialize(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn save_download(path: &Path, download: &DownloadRecord) -> Result<()> {
+    let conn = Connection::open(path)?;
+    conn.execute(
+        "INSERT INTO downloads (id, model_id, url, destination, status, progress, downloaded_bytes, total_bytes, error, updated_at)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, CURRENT_TIMESTAMP)
+         ON CONFLICT(id) DO UPDATE SET
+           url=excluded.url, destination=excluded.destination, status=excluded.status,
+           progress=excluded.progress, downloaded_bytes=excluded.downloaded_bytes,
+           total_bytes=excluded.total_bytes, error=excluded.error, updated_at=CURRENT_TIMESTAMP",
+        rusqlite::params![
+            download.id,
+            download.url,
+            download.destination,
+            download.status,
+            download.progress,
+            download.downloaded_bytes as i64,
+            download.total_bytes.map(|value| value as i64),
+            download.error
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn list_downloads(path: &Path) -> Result<Vec<DownloadRecord>> {
+    let conn = Connection::open(path)?;
+    let mut statement = conn.prepare(
+        "SELECT id, url, destination, status, progress, downloaded_bytes, total_bytes, error
+         FROM downloads ORDER BY updated_at DESC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(DownloadRecord {
+            id: row.get(0)?,
+            url: row.get(1)?,
+            destination: row.get(2)?,
+            status: row.get(3)?,
+            progress: row.get(4)?,
+            downloaded_bytes: row.get::<_, i64>(5)? as u64,
+            total_bytes: row.get::<_, Option<i64>>(6)?.map(|value| value as u64),
+            error: row.get(7)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn recover_interrupted_downloads(path: &Path) -> Result<()> {
+    let conn = Connection::open(path)?;
+    conn.execute(
+        "UPDATE downloads SET status='INTERRUPTED', error='برنامه پیش از پایان دانلود بسته شده است.', updated_at=CURRENT_TIMESTAMP
+         WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED')",
+        [],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,25 +201,27 @@ mod tests {
         initialize(&path).expect("database should initialize");
         save_download(
             &path,
-            "job-1",
-            "https://example.com/model.gguf",
-            "/models/model.gguf",
-            "DOWNLOADING",
-            42.5,
-            425,
-            Some(1000),
-            None,
+            &DownloadRecord {
+                id: "job-1".into(),
+                url: "https://example.com/model.gguf".into(),
+                destination: "/models/model.gguf".into(),
+                status: "DOWNLOADING".into(),
+                progress: 42.5,
+                downloaded_bytes: 425,
+                total_bytes: Some(1000),
+                error: None,
+            },
         )
         .expect("download should persist");
         let rows = list_downloads(&path).expect("download rows should load");
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].0, "job-1");
-        assert_eq!(rows[0].3, "DOWNLOADING");
-        assert_eq!(rows[0].4, 42.5);
+        assert_eq!(rows[0].id, "job-1");
+        assert_eq!(rows[0].status, "DOWNLOADING");
+        assert_eq!(rows[0].progress, 42.5);
         recover_interrupted_downloads(&path).expect("interrupted jobs should recover");
         let rows = list_downloads(&path).expect("recovered rows should load");
-        assert_eq!(rows[0].3, "INTERRUPTED");
-        assert!(rows[0].7.as_deref().unwrap_or_default().contains("بسته"));
+        assert_eq!(rows[0].status, "INTERRUPTED");
+        assert!(rows[0].error.as_deref().unwrap_or_default().contains("بسته"));
         let _ = std::fs::remove_file(path);
     }
 
@@ -170,72 +238,4 @@ mod tests {
         assert!(initialize(&path).is_err());
         let _ = std::fs::remove_file(path);
     }
-}
-
-pub fn save_download(
-    path: &Path,
-    id: &str,
-    url: &str,
-    destination: &str,
-    status: &str,
-    progress: f64,
-    downloaded_bytes: u64,
-    total_bytes: Option<u64>,
-    error: Option<&str>,
-) -> Result<()> {
-    let conn = Connection::open(path)?;
-    conn.execute(
-        "INSERT INTO downloads (id, model_id, url, destination, status, progress, downloaded_bytes, total_bytes, error, updated_at)
-         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, CURRENT_TIMESTAMP)
-         ON CONFLICT(id) DO UPDATE SET
-           url=excluded.url, destination=excluded.destination, status=excluded.status,
-           progress=excluded.progress, downloaded_bytes=excluded.downloaded_bytes,
-           total_bytes=excluded.total_bytes, error=excluded.error, updated_at=CURRENT_TIMESTAMP",
-        rusqlite::params![id, url, destination, status, progress, downloaded_bytes as i64, total_bytes.map(|v| v as i64), error],
-    )?;
-    Ok(())
-}
-
-pub fn list_downloads(
-    path: &Path,
-) -> Result<
-    Vec<(
-        String,
-        String,
-        String,
-        String,
-        f64,
-        u64,
-        Option<u64>,
-        Option<String>,
-    )>,
-> {
-    let conn = Connection::open(path)?;
-    let mut statement = conn.prepare(
-        "SELECT id, url, destination, status, progress, downloaded_bytes, total_bytes, error
-         FROM downloads ORDER BY updated_at DESC",
-    )?;
-    let rows = statement.query_map([], |row| {
-        Ok((
-            row.get(0)?,
-            row.get(1)?,
-            row.get(2)?,
-            row.get(3)?,
-            row.get(4)?,
-            row.get::<_, i64>(5)? as u64,
-            row.get::<_, Option<i64>>(6)?.map(|v| v as u64),
-            row.get(7)?,
-        ))
-    })?;
-    rows.collect()
-}
-
-pub fn recover_interrupted_downloads(path: &Path) -> Result<()> {
-    let conn = Connection::open(path)?;
-    conn.execute(
-        "UPDATE downloads SET status='INTERRUPTED', error='برنامه پیش از پایان دانلود بسته شده است.', updated_at=CURRENT_TIMESTAMP
-         WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED')",
-        [],
-    )?;
-    Ok(())
 }
