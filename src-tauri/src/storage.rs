@@ -164,7 +164,6 @@ mod tests {
     }
 }
 
-
 pub fn save_download(
     path: &Path,
     id: &str,
@@ -191,7 +190,18 @@ pub fn save_download(
 
 pub fn list_downloads(
     path: &Path,
-) -> Result<Vec<(String, String, String, String, f64, u64, Option<u64>, Option<String>)>> {
+) -> Result<
+    Vec<(
+        String,
+        String,
+        String,
+        String,
+        f64,
+        u64,
+        Option<u64>,
+        Option<String>,
+    )>,
+> {
     let conn = Connection::open(path)?;
     let mut statement = conn.prepare(
         "SELECT id, url, destination, status, progress, downloaded_bytes, total_bytes, error
