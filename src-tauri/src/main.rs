@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager, State};
 
 #[derive(Default)]
@@ -19,7 +19,42 @@ struct AppState {
     running: Mutex<HashMap<String, Child>>,
     downloads: Mutex<HashMap<String, DownloadJob>>,
     download_controls: Mutex<HashMap<String, Arc<download::DownloadControl>>>,
+    download_slots: DownloadSlots,
     db_path: Mutex<Option<PathBuf>>,
+}
+
+#[derive(Default)]
+struct DownloadSlots {
+    active: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl DownloadSlots {
+    fn acquire(&self, control: &download::DownloadControl) -> Result<(), String> {
+        let mut active = self
+            .active
+            .lock()
+            .map_err(|_| "قفل صف دانلودها در دسترس نیست.".to_string())?;
+        loop {
+            control.wait_until_resumed()?;
+            if *active < 2 {
+                *active += 1;
+                return Ok(());
+            }
+            let (next, _) = self
+                .changed
+                .wait_timeout(active, Duration::from_millis(100))
+                .map_err(|_| "قفل صف دانلودها در دسترس نیست.".to_string())?;
+            active = next;
+        }
+    }
+
+    fn release(&self) {
+        if let Ok(mut active) = self.active.lock() {
+            *active = active.saturating_sub(1);
+            self.changed.notify_one();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -220,21 +255,6 @@ fn start_download(
     if let Some(expected) = expected_sha256.as_deref() {
         download::validate_download_checksum(expected)?;
     }
-    {
-        let jobs = state
-            .downloads
-            .lock()
-            .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
-        let active = jobs
-            .values()
-            .filter(|job| matches!(job.status.as_str(), "QUEUED" | "DOWNLOADING" | "PAUSED"))
-            .count();
-        if active >= 2 {
-            return Err(
-                "حداکثر دو دانلود هم‌زمان مجاز است؛ پس از پایان یکی، دوباره تلاش کنید.".into(),
-            );
-        }
-    }
     let id = uuid::Uuid::new_v4().to_string();
     let control = Arc::new(download::DownloadControl::default());
     let job = DownloadJob {
@@ -283,6 +303,26 @@ fn start_download(
     let job_id = id.clone();
     std::thread::spawn(move || {
         let app_for_progress = app.clone();
+        if let Err(error) = app
+            .state::<AppState>()
+            .download_slots
+            .acquire(&control)
+        {
+            if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
+                if let Some(job) = jobs.get_mut(&job_id) {
+                    job.status = if control.is_cancelled() { "CANCELLED" } else { "FAILED" }.into();
+                    job.error = Some(error);
+                    let snapshot = job.clone();
+                    drop(jobs);
+                    persist_download_job(&app, &snapshot);
+                    let _ = app.emit("download://progress", snapshot);
+                }
+            }
+            if let Ok(mut controls) = app.state::<AppState>().download_controls.lock() {
+                controls.remove(&job_id);
+            }
+            return;
+        }
         if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
             if let Some(job) = jobs.get_mut(&job_id) {
                 job.status = "DOWNLOADING".into();
@@ -330,6 +370,7 @@ fn start_download(
                 }
             },
         );
+        app.state::<AppState>().download_slots.release();
         if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
             if let Some(job) = jobs.get_mut(&job_id) {
                 match result {
@@ -448,7 +489,11 @@ fn resume_download(
         return Err("فقط دانلود متوقف‌شده قابل ادامه است.".into());
     }
     control.set_paused(false);
-    job.status = "DOWNLOADING".into();
+    job.status = if job.downloaded_bytes == 0 && job.total_bytes.is_none() {
+        "QUEUED".into()
+    } else {
+        "DOWNLOADING".into()
+    };
     let snapshot = job.clone();
     drop(jobs);
     persist_download_job(&app, &snapshot);
@@ -468,6 +513,61 @@ fn cancel_download(id: String, state: State<AppState>) -> Result<(), String> {
     control.cancel();
     control.set_paused(false);
     Ok(())
+}
+
+#[cfg(test)]
+mod download_queue_tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn download_queue_never_exceeds_two_active_slots() {
+        let slots = Arc::new(DownloadSlots::default());
+        let first = download::DownloadControl::default();
+        let second = download::DownloadControl::default();
+        let third = download::DownloadControl::default();
+
+        slots.acquire(&first).unwrap();
+        slots.acquire(&second).unwrap();
+
+        let worker_slots = Arc::clone(&slots);
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            worker_slots.acquire(&third).unwrap();
+            entered_tx.send(()).unwrap();
+            worker_slots.release();
+        });
+
+        assert!(entered_rx.recv_timeout(Duration::from_millis(150)).is_err());
+        slots.release();
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+        slots.release();
+    }
+
+    #[test]
+    fn cancelled_queued_download_does_not_take_a_slot() {
+        let slots = Arc::new(DownloadSlots::default());
+        let first = download::DownloadControl::default();
+        let second = download::DownloadControl::default();
+        let queued = Arc::new(download::DownloadControl::default());
+
+        slots.acquire(&first).unwrap();
+        slots.acquire(&second).unwrap();
+
+        let worker_slots = Arc::clone(&slots);
+        let worker_control = Arc::clone(&queued);
+        let worker = std::thread::spawn(move || worker_slots.acquire(&worker_control));
+
+        std::thread::sleep(Duration::from_millis(100));
+        queued.cancel();
+        assert!(worker.join().unwrap().is_err());
+        slots.release();
+        slots.release();
+
+        let active = slots.active.lock().unwrap();
+        assert_eq!(*active, 0);
+    }
 }
 
 #[tauri::command]
