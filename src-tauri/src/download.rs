@@ -503,12 +503,11 @@ mod tests {
         });
 
         first_sent.recv_timeout(Duration::from_secs(3)).unwrap();
-        let first_progress = loop {
-            let progress = progress_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-            if progress > 0 {
-                break progress;
+        loop {
+            if progress_rx.recv_timeout(Duration::from_secs(3)).unwrap() > 0 {
+                break;
             }
-        };
+        }
         control.set_paused(true);
         continue_server.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(250));
