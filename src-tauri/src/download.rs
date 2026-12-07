@@ -130,7 +130,7 @@ pub fn download_with_control<F>(
 where
     F: FnMut(DownloadProgress),
 {
-    validate_url(url)?;
+    validate_download_url(url)?;
     if let Some(expected) = expected_sha256 {
         validate_download_checksum(expected)?;
     }
