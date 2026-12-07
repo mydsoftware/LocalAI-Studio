@@ -41,7 +41,7 @@ impl DownloadControl {
         self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    fn wait_until_resumed(&self) -> Result<(), String> {
+    pub fn wait_until_resumed(&self) -> Result<(), String> {
         while self.paused.load(std::sync::atomic::Ordering::SeqCst) {
             if self.is_cancelled() {
                 return Err("دانلود توسط کاربر لغو شد.".into());
