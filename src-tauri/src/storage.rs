@@ -221,7 +221,11 @@ mod tests {
         recover_interrupted_downloads(&path).expect("interrupted jobs should recover");
         let rows = list_downloads(&path).expect("recovered rows should load");
         assert_eq!(rows[0].status, "INTERRUPTED");
-        assert!(rows[0].error.as_deref().unwrap_or_default().contains("بسته"));
+        assert!(rows[0]
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("بسته"));
         let _ = std::fs::remove_file(path);
     }
 
