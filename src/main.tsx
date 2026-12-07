@@ -331,7 +331,7 @@ function Downloads() {
           {actions.canPause && <button onClick={() => void control('pause_download', job.id)}>مکث</button>}
           {actions.canResume && <button onClick={() => void control('resume_download', job.id)}>ادامه</button>}
           {actions.canCancel && <button className="danger" onClick={() => void control('cancel_download', job.id)}>لغو</button>}
-          {actions.canRetry && <button onClick={() => void invoke<string>('start_download', { url: job.url, destination: job.destination, expectedSha256: null }).then(refresh).catch(e => setError(String(e)))}>تلاش دوباره / ادامه فایل</button>}
+          {actions.canRetry && <button onClick={() => void invoke<string>('start_download', { url: job.url, destination: job.destination, expectedSha256: job.expected_sha256 }).then(refresh).catch(e => setError(String(e)))}>تلاش دوباره / ادامه فایل</button>}
         </div>
       </article>;
     })}
