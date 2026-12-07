@@ -142,3 +142,61 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 }
+
+
+pub fn save_download(
+    path: &Path,
+    id: &str,
+    url: &str,
+    destination: &str,
+    status: &str,
+    progress: f64,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    error: Option<&str>,
+) -> Result<()> {
+    let conn = Connection::open(path)?;
+    conn.execute(
+        "INSERT INTO downloads (id, model_id, url, destination, status, progress, downloaded_bytes, total_bytes, error, updated_at)
+         VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, CURRENT_TIMESTAMP)
+         ON CONFLICT(id) DO UPDATE SET
+           url=excluded.url, destination=excluded.destination, status=excluded.status,
+           progress=excluded.progress, downloaded_bytes=excluded.downloaded_bytes,
+           total_bytes=excluded.total_bytes, error=excluded.error, updated_at=CURRENT_TIMESTAMP",
+        rusqlite::params![id, url, destination, status, progress, downloaded_bytes as i64, total_bytes.map(|v| v as i64), error],
+    )?;
+    Ok(())
+}
+
+pub fn list_downloads(
+    path: &Path,
+) -> Result<Vec<(String, String, String, String, f64, u64, Option<u64>, Option<String>)>> {
+    let conn = Connection::open(path)?;
+    let mut statement = conn.prepare(
+        "SELECT id, url, destination, status, progress, downloaded_bytes, total_bytes, error
+         FROM downloads ORDER BY updated_at DESC",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get::<_, i64>(5)? as u64,
+            row.get::<_, Option<i64>>(6)?.map(|v| v as u64),
+            row.get(7)?,
+        ))
+    })?;
+    rows.collect()
+}
+
+pub fn recover_interrupted_downloads(path: &Path) -> Result<()> {
+    let conn = Connection::open(path)?;
+    conn.execute(
+        "UPDATE downloads SET status='INTERRUPTED', error='برنامه پیش از پایان دانلود بسته شده است.', updated_at=CURRENT_TIMESTAMP
+         WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED')",
+        [],
+    )?;
+    Ok(())
+}
