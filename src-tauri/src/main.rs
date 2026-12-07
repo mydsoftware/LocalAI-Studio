@@ -204,7 +204,6 @@ fn download_model(
     )
 }
 
-
 #[tauri::command]
 fn start_download(
     app: tauri::AppHandle,
@@ -229,8 +228,16 @@ fn start_download(
         speed_bytes_per_sec: 0,
         error: None,
     };
-    state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?.insert(id.clone(), job);
-    state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?.insert(id.clone(), control.clone());
+    state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?
+        .insert(id.clone(), job);
+    state
+        .download_controls
+        .lock()
+        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?
+        .insert(id.clone(), control.clone());
 
     let job_id = id.clone();
     std::thread::spawn(move || {
@@ -309,17 +316,30 @@ fn start_download(
 
 #[tauri::command]
 fn list_downloads(state: State<AppState>) -> Result<Vec<DownloadJob>, String> {
-    let jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    let jobs = state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
     Ok(jobs.values().cloned().collect())
 }
 
 #[tauri::command]
 fn pause_download(id: String, state: State<AppState>) -> Result<(), String> {
-    let controls = state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
-    let control = controls.get(&id).ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
+    let controls = state
+        .download_controls
+        .lock()
+        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+    let control = controls
+        .get(&id)
+        .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     control.set_paused(true);
     drop(controls);
-    if let Some(job) = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?.get_mut(&id) {
+    if let Some(job) = state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?
+        .get_mut(&id)
+    {
         job.status = "PAUSED".into();
     }
     Ok(())
@@ -327,11 +347,21 @@ fn pause_download(id: String, state: State<AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn resume_download(id: String, state: State<AppState>) -> Result<(), String> {
-    let controls = state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
-    let control = controls.get(&id).ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
+    let controls = state
+        .download_controls
+        .lock()
+        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+    let control = controls
+        .get(&id)
+        .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     control.set_paused(false);
     drop(controls);
-    if let Some(job) = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?.get_mut(&id) {
+    if let Some(job) = state
+        .downloads
+        .lock()
+        .map_err(|_| "قفل دانلودها در دسترس نیست.")?
+        .get_mut(&id)
+    {
         job.status = "DOWNLOADING".into();
     }
     Ok(())
@@ -339,8 +369,13 @@ fn resume_download(id: String, state: State<AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn cancel_download(id: String, state: State<AppState>) -> Result<(), String> {
-    let controls = state.download_controls.lock().map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
-    let control = controls.get(&id).ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
+    let controls = state
+        .download_controls
+        .lock()
+        .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
+    let control = controls
+        .get(&id)
+        .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     control.cancel();
     control.set_paused(false);
     Ok(())
