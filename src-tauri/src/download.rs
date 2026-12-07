@@ -94,7 +94,10 @@ fn parse_content_range(value: &str) -> Result<(u64, u64), String> {
     Ok((start, end))
 }
 
-fn validate_available_space(available_bytes: Option<u64>, required_bytes: Option<u64>) -> Result<(), String> {
+fn validate_available_space(
+    available_bytes: Option<u64>,
+    required_bytes: Option<u64>,
+) -> Result<(), String> {
     let (Some(available), Some(required)) = (available_bytes, required_bytes) else {
         return Ok(());
     };
@@ -183,10 +186,7 @@ where
     }
 
     let response_length = response.content_length();
-    validate_available_space(
-        available_space_for(&destination),
-        response_length,
-    )?;
+    validate_available_space(available_space_for(&destination), response_length)?;
 
     let resumed = if status == reqwest::StatusCode::PARTIAL_CONTENT {
         let header = response
