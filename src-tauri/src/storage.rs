@@ -134,9 +134,17 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         initialize(&path).expect("database should initialize");
         save_download(
-            &path, "job-1", "https://example.com/model.gguf", "/models/model.gguf",
-            "DOWNLOADING", 42.5, 425, Some(1000), None,
-        ).expect("download should persist");
+            &path,
+            "job-1",
+            "https://example.com/model.gguf",
+            "/models/model.gguf",
+            "DOWNLOADING",
+            42.5,
+            425,
+            Some(1000),
+            None,
+        )
+        .expect("download should persist");
         let rows = list_downloads(&path).expect("download rows should load");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "job-1");
