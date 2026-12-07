@@ -303,14 +303,15 @@ fn start_download(
     let job_id = id.clone();
     std::thread::spawn(move || {
         let app_for_progress = app.clone();
-        if let Err(error) = app
-            .state::<AppState>()
-            .download_slots
-            .acquire(&control)
-        {
+        if let Err(error) = app.state::<AppState>().download_slots.acquire(&control) {
             if let Ok(mut jobs) = app.state::<AppState>().downloads.lock() {
                 if let Some(job) = jobs.get_mut(&job_id) {
-                    job.status = if control.is_cancelled() { "CANCELLED" } else { "FAILED" }.into();
+                    job.status = if control.is_cancelled() {
+                        "CANCELLED"
+                    } else {
+                        "FAILED"
+                    }
+                    .into();
                     job.error = Some(error);
                     let snapshot = job.clone();
                     drop(jobs);
