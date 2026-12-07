@@ -244,7 +244,7 @@ fn start_download(
         .downloads
         .lock()
         .map_err(|_| "قفل دانلودها در دسترس نیست.")?
-        .insert(id.clone(), job);
+        .insert(id.clone(), job.clone());
     state
         .download_controls
         .lock()
