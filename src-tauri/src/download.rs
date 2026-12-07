@@ -488,9 +488,10 @@ mod tests {
         let destination = root.join("model.gguf");
         let control = std::sync::Arc::new(DownloadControl::default());
         let worker_control = std::sync::Arc::clone(&control);
+        let worker_destination = destination.clone();
         let (progress_tx, progress_rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            download_with_control(&url, &destination, None, &worker_control, |progress| {
+            download_with_control(&url, &worker_destination, None, &worker_control, |progress| {
                 let _ = progress_tx.send(progress.downloaded_bytes);
             })
         });
@@ -519,9 +520,10 @@ mod tests {
         let destination = root.join("model.gguf");
         let control = std::sync::Arc::new(DownloadControl::default());
         let worker_control = std::sync::Arc::clone(&control);
+        let worker_destination = destination.clone();
         let (progress_tx, progress_rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            download_with_control(&url, &destination, None, &worker_control, |progress| {
+            download_with_control(&url, &worker_destination, None, &worker_control, |progress| {
                 let _ = progress_tx.send(progress.downloaded_bytes);
             })
         });
