@@ -266,14 +266,16 @@ fn start_download(
     {
         storage::save_download(
             &path,
-            &job.id,
-            &job.url,
-            &job.destination,
-            &job.status,
-            job.progress,
-            job.downloaded_bytes,
-            job.total_bytes,
-            job.error.as_deref(),
+            &storage::DownloadRecord {
+                id: job.id.clone(),
+                url: job.url.clone(),
+                destination: job.destination.clone(),
+                status: job.status.clone(),
+                progress: job.progress,
+                downloaded_bytes: job.downloaded_bytes,
+                total_bytes: job.total_bytes,
+                error: job.error.clone(),
+            },
         )
         .map_err(|e| format!("ذخیره وضعیت دانلود ناموفق بود: {e}"))?;
     }
@@ -374,14 +376,16 @@ fn persist_download_job(app: &tauri::AppHandle, job: &DownloadJob) {
     if let Some(path) = path {
         let _ = storage::save_download(
             &path,
-            &job.id,
-            &job.url,
-            &job.destination,
-            &job.status,
-            job.progress,
-            job.downloaded_bytes,
-            job.total_bytes,
-            job.error.as_deref(),
+            &storage::DownloadRecord {
+                id: job.id.clone(),
+                url: job.url.clone(),
+                destination: job.destination.clone(),
+                status: job.status.clone(),
+                progress: job.progress,
+                downloaded_bytes: job.downloaded_bytes,
+                total_bytes: job.total_bytes,
+                error: job.error.clone(),
+            },
         );
     }
 }
@@ -578,21 +582,19 @@ fn main() {
                 .downloads
                 .lock()
                 .map_err(|_| "قفل دانلودها در دسترس نیست.")?;
-            for (id, url, destination, status, progress, downloaded_bytes, total_bytes, error) in
-                restored
-            {
+            for record in restored {
                 jobs.insert(
-                    id.clone(),
+                    record.id.clone(),
                     DownloadJob {
-                        id,
-                        url,
-                        destination,
-                        status,
-                        progress,
-                        downloaded_bytes,
-                        total_bytes,
+                        id: record.id,
+                        url: record.url,
+                        destination: record.destination,
+                        status: record.status,
+                        progress: record.progress,
+                        downloaded_bytes: record.downloaded_bytes,
+                        total_bytes: record.total_bytes,
                         speed_bytes_per_sec: 0,
-                        error,
+                        error: record.error,
                     },
                 );
             }
