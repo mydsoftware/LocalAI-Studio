@@ -256,6 +256,8 @@ where
         if read == 0 {
             break;
         }
+        // A pause or cancellation may arrive while the blocking socket read is in flight.
+        control.wait_until_resumed()?;
         file.write_all(&buffer[..read])
             .map_err(|e| format!("نوشتن فایل مدل ناموفق بود: {e}"))?;
         hasher.update(&buffer[..read]);
@@ -427,6 +429,127 @@ mod tests {
             stream.flush().unwrap();
         });
         (format!("http://{address}/model.gguf"), handle)
+    }
+
+    fn serve_in_two_chunks(
+        body: &'static [u8],
+    ) -> (
+        String,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (first_sent_tx, first_sent_rx) = std::sync::mpsc::channel();
+        let (continue_tx, continue_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            use std::io::Read as _;
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while !request.ends_with(b"\\r\\n\\r\\n") {
+                if stream.read(&mut byte).unwrap() == 0 {
+                    break;
+                }
+                request.push(byte[0]);
+            }
+            let split = body.len() / 2;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body[..split]).unwrap();
+            stream.flush().unwrap();
+            first_sent_tx.send(()).unwrap();
+            let _ = continue_rx.recv_timeout(Duration::from_secs(3));
+            let _ = stream.write_all(&body[split..]);
+            let _ = stream.flush();
+        });
+        (
+            format!("http://{address}/model.gguf"),
+            first_sent_rx,
+            continue_tx,
+            handle,
+        )
+    }
+
+    #[test]
+    fn pause_waits_for_in_flight_chunk_and_resume_completes_download() {
+        let body = b"first-half-second-half";
+        let (url, first_sent, continue_server, server) = serve_in_two_chunks(body);
+        let root = test_directory("pause-resume-http");
+        let destination = root.join("model.gguf");
+        let control = std::sync::Arc::new(DownloadControl::default());
+        let worker_control = std::sync::Arc::clone(&control);
+        let (progress_tx, progress_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            download_with_control(
+                &url,
+                &destination,
+                None,
+                &worker_control,
+                |progress| {
+                    let _ = progress_tx.send(progress.downloaded_bytes);
+                },
+            )
+        });
+
+        first_sent.recv_timeout(Duration::from_secs(3)).unwrap();
+        let first_progress = progress_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(first_progress > 0);
+        control.set_paused(true);
+        continue_server.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(progress_rx.try_recv().is_err());
+
+        control.set_paused(false);
+        let result = worker.join().unwrap().unwrap();
+        server.join().unwrap();
+        assert_eq!(result.bytes, body.len() as u64);
+        assert_eq!(fs::read(&destination).unwrap(), body);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cancel_during_paused_http_download_does_not_publish_destination() {
+        let body = b"first-half-second-half";
+        let (url, first_sent, continue_server, server) = serve_in_two_chunks(body);
+        let root = test_directory("cancel-http");
+        let destination = root.join("model.gguf");
+        let control = std::sync::Arc::new(DownloadControl::default());
+        let worker_control = std::sync::Arc::clone(&control);
+        let (progress_tx, progress_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            download_with_control(
+                &url,
+                &destination,
+                None,
+                &worker_control,
+                |progress| {
+                    let _ = progress_tx.send(progress.downloaded_bytes);
+                },
+            )
+        });
+
+        first_sent.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(progress_rx.recv_timeout(Duration::from_secs(3)).unwrap() > 0);
+        control.set_paused(true);
+        continue_server.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        control.cancel();
+
+        assert!(worker.join().unwrap().is_err());
+        server.join().unwrap();
+        assert!(!destination.exists());
+        assert!(destination.with_extension("part").exists());
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
