@@ -612,7 +612,7 @@ mod tests {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = Vec::new();
             let mut byte = [0u8; 1];
-            while !request.ends_with(b"\\r\\n\\r\\n") {
+            while !request.ends_with(b"\r\n\r\n") {
                 if stream.read(&mut byte).unwrap() == 0 {
                     break;
                 }
@@ -620,7 +620,7 @@ mod tests {
             }
             write!(
                 stream,
-                "HTTP/1.1 200 OK\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\n\\r\\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 body.len()
             )
             .unwrap();
