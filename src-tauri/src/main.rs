@@ -483,6 +483,7 @@ fn pause_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> 
         .map_err(|_| "قفل کنترل دانلودها در دسترس نیست.")?;
     let control = controls
         .get(&id)
+        .cloned()
         .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     control.set_paused(true);
     drop(controls);
@@ -494,12 +495,24 @@ fn pause_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> 
         .get_mut(&id)
         .ok_or_else(|| "دانلود پیدا نشد.".to_string())?;
     if !matches!(job.status.as_str(), "QUEUED" | "DOWNLOADING" | "PAUSED") {
+        control.set_paused(false);
         return Err("این دانلود دیگر فعال نیست.".into());
     }
+    let previous_status = job.status.clone();
     job.status = "PAUSED".into();
     let snapshot = job.clone();
     drop(jobs);
-    persist_download_job(&app, &snapshot)?;
+    if let Err(error) = persist_download_job(&app, &snapshot) {
+        control.set_paused(false);
+        if let Ok(mut jobs) = state.downloads.lock() {
+            if let Some(job) = jobs.get_mut(&id) {
+                if job.status == "PAUSED" {
+                    job.status = previous_status;
+                }
+            }
+        }
+        return Err(error);
+    }
     let _ = app.emit("download://progress", snapshot);
     Ok(())
 }
@@ -529,15 +542,25 @@ fn resume_download(
     if job.status != "PAUSED" {
         return Err("فقط دانلود متوقف‌شده قابل ادامه است.".into());
     }
-    control.set_paused(false);
-    job.status = if job.downloaded_bytes == 0 && job.total_bytes.is_none() {
-        "QUEUED".into()
+    let resumed_status = if job.downloaded_bytes == 0 && job.total_bytes.is_none() {
+        "QUEUED".to_string()
     } else {
-        "DOWNLOADING".into()
+        "DOWNLOADING".to_string()
     };
+    job.status = resumed_status.clone();
     let snapshot = job.clone();
     drop(jobs);
-    persist_download_job(&app, &snapshot)?;
+    if let Err(error) = persist_download_job(&app, &snapshot) {
+        if let Ok(mut jobs) = state.downloads.lock() {
+            if let Some(job) = jobs.get_mut(&id) {
+                if job.status == resumed_status {
+                    job.status = "PAUSED".into();
+                }
+            }
+        }
+        return Err(error);
+    }
+    control.set_paused(false);
     let _ = app.emit("download://progress", snapshot);
     Ok(())
 }
