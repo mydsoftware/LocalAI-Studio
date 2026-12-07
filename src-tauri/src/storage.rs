@@ -1,5 +1,6 @@
 use rusqlite::{Connection, Result};
 use std::path::Path;
+use std::time::Duration;
 
 const CURRENT_SCHEMA_VERSION: i64 = 1;
 
@@ -113,6 +114,7 @@ pub fn initialize(path: &Path) -> Result<()> {
 
 pub fn save_download(path: &Path, download: &DownloadRecord) -> Result<()> {
     let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
     conn.execute(
         "INSERT INTO downloads (id, model_id, url, destination, status, progress, downloaded_bytes, total_bytes, error, updated_at)
          VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, CURRENT_TIMESTAMP)
@@ -136,6 +138,7 @@ pub fn save_download(path: &Path, download: &DownloadRecord) -> Result<()> {
 
 pub fn list_downloads(path: &Path) -> Result<Vec<DownloadRecord>> {
     let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
     let mut statement = conn.prepare(
         "SELECT id, url, destination, status, progress, downloaded_bytes, total_bytes, error
          FROM downloads ORDER BY updated_at DESC",
@@ -157,6 +160,7 @@ pub fn list_downloads(path: &Path) -> Result<Vec<DownloadRecord>> {
 
 pub fn recover_interrupted_downloads(path: &Path) -> Result<()> {
     let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
     conn.execute(
         "UPDATE downloads SET status='INTERRUPTED', error='برنامه پیش از پایان دانلود بسته شده است.', updated_at=CURRENT_TIMESTAMP
          WHERE status IN ('QUEUED', 'DOWNLOADING', 'PAUSED')",
