@@ -394,7 +394,8 @@ fn start_download(
                         if let Err(persist_error) =
                             persist_download_job(&app_for_progress, &snapshot)
                         {
-                            snapshot.error = Some(format!("هشدار ذخیره‌سازی وضعیت دانلود: {persist_error}"));
+                            snapshot.error =
+                                Some(format!("هشدار ذخیره‌سازی وضعیت دانلود: {persist_error}"));
                         }
                         let _ = app_for_progress.emit("download://progress", snapshot);
                     }
