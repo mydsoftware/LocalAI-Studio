@@ -55,7 +55,7 @@ impl DownloadControl {
     }
 }
 
-fn validate_url(url: &str) -> Result<(), String> {
+pub fn validate_download_url(url: &str) -> Result<(), String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "URL دانلود معتبر نیست.".to_string())?;
     if matches!(parsed.scheme(), "https" | "http") && parsed.host_str().is_some() {
         Ok(())
@@ -64,7 +64,7 @@ fn validate_url(url: &str) -> Result<(), String> {
     }
 }
 
-fn validate_sha256(expected: &str) -> Result<(), String> {
+pub fn validate_download_checksum(expected: &str) -> Result<(), String> {
     if expected.len() == 64 && expected.chars().all(|c| c.is_ascii_hexdigit()) {
         Ok(())
     } else {
@@ -132,7 +132,7 @@ where
 {
     validate_url(url)?;
     if let Some(expected) = expected_sha256 {
-        validate_sha256(expected)?;
+        validate_download_checksum(expected)?;
     }
 
     let destination = safe_destination(destination)?;
@@ -265,21 +265,21 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_scheme() {
-        assert!(validate_url("ftp://example.com/model.gguf").is_err());
-        assert!(validate_url("file:///tmp/model.gguf").is_err());
+        assert!(validate_download_url("ftp://example.com/model.gguf").is_err());
+        assert!(validate_download_url("file:///tmp/model.gguf").is_err());
     }
 
     #[test]
     fn accepts_http_and_https_urls() {
-        assert!(validate_url("https://example.com/model.gguf").is_ok());
-        assert!(validate_url("http://localhost:8080/model.gguf").is_ok());
+        assert!(validate_download_url("https://example.com/model.gguf").is_ok());
+        assert!(validate_download_url("http://localhost:8080/model.gguf").is_ok());
     }
 
     #[test]
     fn validates_sha256_shape() {
-        assert!(validate_sha256(&"a".repeat(64)).is_ok());
-        assert!(validate_sha256("xyz").is_err());
-        assert!(validate_sha256(&"g".repeat(64)).is_err());
+        assert!(validate_download_checksum(&"a".repeat(64)).is_ok());
+        assert!(validate_download_checksum("xyz").is_err());
+        assert!(validate_download_checksum(&"g".repeat(64)).is_err());
     }
 
     #[test]
