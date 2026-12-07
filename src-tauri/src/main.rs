@@ -357,7 +357,7 @@ fn persist_download_job(app: &tauri::AppHandle, job: &DownloadJob) {
 }
 
 #[tauri::command]
-fn pause_download(id: String, state: State<AppState>) -> Result<(), String> {
+fn pause_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> Result<(), String> {
     let controls = state
         .download_controls
         .lock()
@@ -367,19 +367,21 @@ fn pause_download(id: String, state: State<AppState>) -> Result<(), String> {
         .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
     control.set_paused(true);
     drop(controls);
-    if let Some(job) = state
-        .downloads
-        .lock()
-        .map_err(|_| "قفل دانلودها در دسترس نیست.")?
-        .get_mut(&id)
-    {
-        job.status = "PAUSED".into();
+    let mut jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    let job = jobs.get_mut(&id).ok_or_else(|| "دانلود پیدا نشد.".to_string())?;
+    if !matches!(job.status.as_str(), "QUEUED" | "DOWNLOADING" | "PAUSED") {
+        return Err("این دانلود دیگر فعال نیست.".into());
     }
+    job.status = "PAUSED".into();
+    let snapshot = job.clone();
+    drop(jobs);
+    persist_download_job(&app, &snapshot);
+    let _ = app.emit("download://progress", snapshot);
     Ok(())
 }
 
 #[tauri::command]
-fn resume_download(id: String, state: State<AppState>) -> Result<(), String> {
+fn resume_download(app: tauri::AppHandle, id: String, state: State<AppState>) -> Result<(), String> {
     let controls = state
         .download_controls
         .lock()
@@ -387,16 +389,18 @@ fn resume_download(id: String, state: State<AppState>) -> Result<(), String> {
     let control = controls
         .get(&id)
         .ok_or_else(|| "دانلود فعالی با این شناسه پیدا نشد.".to_string())?;
-    control.set_paused(false);
     drop(controls);
-    if let Some(job) = state
-        .downloads
-        .lock()
-        .map_err(|_| "قفل دانلودها در دسترس نیست.")?
-        .get_mut(&id)
-    {
-        job.status = "DOWNLOADING".into();
+    let mut jobs = state.downloads.lock().map_err(|_| "قفل دانلودها در دسترس نیست.")?;
+    let job = jobs.get_mut(&id).ok_or_else(|| "دانلود پیدا نشد.".to_string())?;
+    if job.status != "PAUSED" {
+        return Err("فقط دانلود متوقف‌شده قابل ادامه است.".into());
     }
+    control.set_paused(false);
+    job.status = "DOWNLOADING".into();
+    let snapshot = job.clone();
+    drop(jobs);
+    persist_download_job(&app, &snapshot);
+    let _ = app.emit("download://progress", snapshot);
     Ok(())
 }
 
