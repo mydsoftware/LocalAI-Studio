@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import './styles.css';
 import { useStudio } from './store';
 
@@ -37,6 +38,18 @@ type RuntimeInfo = {
 
 type Message = { role: 'user' | 'assistant'; content: string };
 
+type DownloadJob = {
+  id: string;
+  url: string;
+  destination: string;
+  status: string;
+  progress: number;
+  downloaded_bytes: number;
+  total_bytes?: number | null;
+  speed_bytes_per_sec: number;
+  error?: string | null;
+};
+
 type ModelAnalysis = {
   variants: { file_name: string; format: string; quantization?: string | null; file_size_bytes?: number | null }[];
   warnings: string[];
@@ -58,6 +71,7 @@ const nav = [
   ['dashboard', 'داشبورد'],
   ['hardware', 'سخت‌افزار'],
   ['models', 'مدل‌ها'],
+  ['downloads', 'دانلودها'],
   ['runtime', 'Runtime'],
   ['chat', 'گفتگو'],
   ['settings', 'تنظیمات'],
@@ -83,6 +97,7 @@ function App() {
         {page === 'dashboard' && <Dashboard />}
         {page === 'hardware' && <Hardware />}
         {page === 'models' && <Models />}
+        {page === 'downloads' && <Downloads />}
         {page === 'runtime' && <Runtime />}
         {page === 'chat' && <Chat />}
         {page === 'settings' && <Settings />}
@@ -240,6 +255,93 @@ function Models() {
       <div className="toolbar"><input className="search" value={localPath} onChange={e => setLocalPath(e.target.value)} placeholder="C:\\Models\\model.gguf یا /home/user/models/model.gguf"/><button disabled={!localPath.trim()} onClick={() => void runLocal()}>اجرا</button></div>
     </div>
   </section>;
+}
+
+
+function Downloads() {
+  const [jobs, setJobs] = React.useState<DownloadJob[]>([]);
+  const [url, setUrl] = React.useState('');
+  const [destination, setDestination] = React.useState('');
+  const [checksum, setChecksum] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+
+  const refresh = React.useCallback(async () => {
+    try { setJobs(await invoke<DownloadJob[]>('list_downloads')); }
+    catch (e) { setError(String(e)); }
+  }, []);
+
+  React.useEffect(() => {
+    void refresh();
+    let unlisten: (() => void) | undefined;
+    void listen<DownloadJob>('download://progress', event => {
+      const job = event.payload;
+      setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
+    }).then(fn => { unlisten = fn; });
+    return () => { unlisten?.(); };
+  }, [refresh]);
+
+  async function start(e: React.FormEvent) {
+    e.preventDefault();
+    if (!url.trim() || !destination.trim() || busy) return;
+    setBusy(true); setError('');
+    try {
+      await invoke<string>('start_download', {
+        url: url.trim(),
+        destination: destination.trim(),
+        expectedSha256: checksum.trim() || null,
+      });
+      setUrl(''); setChecksum('');
+      await refresh();
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function control(command: 'pause_download' | 'resume_download' | 'cancel_download', id: string) {
+    setError('');
+    try { await invoke(command, { id }); await refresh(); }
+    catch (e) { setError(String(e)); }
+  }
+
+  return <section className="panel">
+    <div className="panel-head"><div><h2>مدیریت دانلودها</h2><p>دانلود پس‌زمینه، ادامه خودکار فایل نیمه‌کاره و حداکثر دو دانلود هم‌زمان</p></div><button onClick={() => void refresh()}>به‌روزرسانی</button></div>
+    <form className="download-form" onSubmit={start}>
+      <label>آدرس مستقیم فایل<input className="search" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://.../model.gguf" /></label>
+      <label>مسیر ذخیره فایل در سیستم<input className="search" value={destination} onChange={e => setDestination(e.target.value)} placeholder="مسیر کامل فایل مقصد" /></label>
+      <label>SHA-256 (اختیاری)<input className="search" value={checksum} onChange={e => setChecksum(e.target.value)} placeholder="۶۴ رقم هگزادسیمال" /></label>
+      <button disabled={busy || !url.trim() || !destination.trim()}>{busy ? 'در حال ثبت…' : 'شروع دانلود'}</button>
+    </form>
+    {error && <div className="notice warn">{error}</div>}
+    {!jobs.length && <div className="notice">هنوز دانلودی ثبت نشده است.</div>}
+    {jobs.map(job => {
+      const eta = job.total_bytes && job.speed_bytes_per_sec > 0
+        ? Math.ceil(Math.max(0, job.total_bytes - job.downloaded_bytes) / job.speed_bytes_per_sec)
+        : null;
+      return <article className="download-job" key={job.id}>
+        <div className="panel-head"><b>{job.destination.split(/[\\/]/).pop() || job.destination}</b><span className={job.status === 'COMPLETED' ? 'good' : job.status === 'FAILED' || job.status === 'INTERRUPTED' ? 'warn' : 'tag'}>{job.status}</span></div>
+        <div className="progress-track"><div className="progress-fill" style={{ width: `${Math.max(0, Math.min(100, job.progress))}%` }} /></div>
+        <div className="download-meta">
+          <span>{job.progress.toFixed(1)}٪</span>
+          <span>{formatBytes(job.downloaded_bytes)}{job.total_bytes ? ` / ${formatBytes(job.total_bytes)}` : ''}</span>
+          <span>{job.speed_bytes_per_sec ? `${formatBytes(job.speed_bytes_per_sec)}/s` : '—'}</span>
+          <span>{eta === null ? 'زمان نامشخص' : `باقی‌مانده: ${Math.floor(eta / 60)}:${String(eta % 60).padStart(2, '0')}`}</span>
+        </div>
+        {job.error && <div className="notice warn">{job.error}</div>}
+        <div className="download-actions">
+          {job.status === 'DOWNLOADING' && <button onClick={() => void control('pause_download', job.id)}>مکث</button>}
+          {job.status === 'PAUSED' && <button onClick={() => void control('resume_download', job.id)}>ادامه</button>}
+          {['QUEUED', 'DOWNLOADING', 'PAUSED'].includes(job.status) && <button className="danger" onClick={() => void control('cancel_download', job.id)}>لغو</button>}
+        </div>
+      </article>;
+    })}
+  </section>;
+}
+
+function formatBytes(value: number) {
+  if (!value) return '۰ بایت';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
+  return `${(value / Math.pow(1024, index)).toFixed(1)} ${units[index]}`;
 }
 
 function Runtime() {
