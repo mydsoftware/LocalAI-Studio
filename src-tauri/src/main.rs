@@ -76,6 +76,7 @@ struct DownloadJob {
     progress: f64,
     downloaded_bytes: u64,
     total_bytes: Option<u64>,
+    expected_sha256: Option<String>,
     speed_bytes_per_sec: u64,
     error: Option<String>,
 }
@@ -275,6 +276,7 @@ fn start_download(
         progress: 0.0,
         downloaded_bytes: 0,
         total_bytes: None,
+        expected_sha256: expected_sha256.clone(),
         speed_bytes_per_sec: 0,
         error: None,
     };
@@ -305,6 +307,7 @@ fn start_download(
             progress: job.progress,
             downloaded_bytes: job.downloaded_bytes,
             total_bytes: job.total_bytes,
+            expected_sha256: job.expected_sha256.clone(),
             error: job.error.clone(),
         },
     )
@@ -760,6 +763,7 @@ fn main() {
                         progress: record.progress,
                         downloaded_bytes: record.downloaded_bytes,
                         total_bytes: record.total_bytes,
+                        expected_sha256: record.expected_sha256,
                         speed_bytes_per_sec: 0,
                         error: record.error,
                     },
